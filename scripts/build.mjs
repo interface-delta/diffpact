@@ -78,15 +78,20 @@ function findTscAndNodeTypes() {
   };
 }
 
-fs.rmSync(distDir, { recursive: true, force: true });
-const jsCount = transpileTree(srcDir, distDir);
-
 const skipTypes = process.argv.includes('--skip-types');
 const requireTypes = process.argv.includes('--require-types');
+const { tscBin, typesRoot } = skipTypes ? { tscBin: null, typesRoot: null } : findTscAndNodeTypes();
+
+if (tscBin || skipTypes) {
+  fs.rmSync(distDir, { recursive: true, force: true });
+} else {
+  fs.mkdirSync(distDir, { recursive: true });
+}
+const jsCount = transpileTree(srcDir, distDir);
+
 let emittedTypes = false;
 
 if (!skipTypes) {
-  const { tscBin, typesRoot } = findTscAndNodeTypes();
   if (tscBin) {
     const extraArgs =
       !fs.existsSync(path.join(pkgRoot, 'node_modules/@types/node')) && typesRoot

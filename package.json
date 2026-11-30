@@ -31,7 +31,7 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "diffpact": "./bin/diffpact.mjs"
+    "diffpact": "bin/diffpact.mjs"
   },
   "exports": {
     ".": {

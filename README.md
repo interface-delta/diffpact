@@ -2,7 +2,7 @@
 
 **Local, stateless Git task contracts, deterministic diff boundaries, post-merge verification, and cross-harness review gates for multi-agent coding workflows.**
 
-Built by [InterfaceDelta](https://interfacedelta.com) · MIT License · Zero runtime dependencies · Node `>= 22.6` · [Changelog](./CHANGELOG.md) · [![CI](https://github.com/interface-delta/diffpact/actions/workflows/ci.yml/badge.svg)](https://github.com/interface-delta/diffpact/actions/workflows/ci.yml)
+Built by [InterfaceDelta](https://interfacedelta.com) · MIT License · Zero runtime dependencies · Node `>= 22.6` · [Changelog](./CHANGELOG.md) · [![npm](https://img.shields.io/npm/v/diffpact)](https://www.npmjs.com/package/diffpact) [![CI](https://github.com/interface-delta/diffpact/actions/workflows/ci.yml/badge.svg)](https://github.com/interface-delta/diffpact/actions/workflows/ci.yml)
 
 ---
 
@@ -10,24 +10,29 @@ Built by [InterfaceDelta](https://interfacedelta.com) · MIT License · Zero run
 
 Choose one installation method (zero runtime dependencies, Node `>= 22.6`):
 
-**Option A (Recommended right now): Clone from GitHub and symlink globally** *(runs `npm run build` automatically)*
+**Option A (Recommended): Install globally from npm**
+
+```bash
+npm install -g diffpact
+```
+
+Or run without installing globally:
+
+```bash
+npx diffpact doctor
+```
+
+**Option B: Clone from GitHub and symlink globally** *(runs `npm run build` automatically)*
 
 ```bash
 git clone https://github.com/interface-delta/diffpact.git
 cd diffpact && npm link
 ```
 
-**Option B: Install globally from a local checkout**
+**Option C: Install globally from a local checkout**
 
 ```bash
 npm install -g /path/to/diffpact
-```
-
-**Option C: Run or install from npm** *(coming soon — once published to npm)*
-
-```bash
-npx diffpact doctor
-npm install -g diffpact
 ```
 
 **Verify your environment and try the 30-second self-contained quickstart demo:**
