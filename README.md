@@ -218,3 +218,7 @@ Because a local CLI has no central identity server, a plain `--reviewer` flag is
 | `1` | `VIOLATION` | Path/symlink/shell boundary breached, self-certification or forged HMAC, diff-SHA mismatch, budget exceeded, or check failed |
 | `2` | `INCOMPLETE` | Missing contract/receipt/review, unattested raw-diff inspection, zero commits, or skipped tests (*No Silent Zero*) |
 | `3` | `STALE` | Git `HEAD` or `contract.json` moved after receipt or review was issued |
+
+---
+
+*Built and maintained by [InterfaceDelta](https://interfacedelta.com): human-architected and developed with multi-model coding agents (Gemini, Claude Code, and OpenAI Codex) governed by `diffpact` itself with mandatory cross-model raw-diff review.*
