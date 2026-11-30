@@ -8,24 +8,32 @@ Built by [InterfaceDelta](https://interfacedelta.com) · MIT License · Zero run
 
 ## Install & Put `diffpact` on Your `PATH`
 
-Choose any of the following installation methods (zero runtime dependencies, Node `>= 22.6`):
+Choose one installation method (zero runtime dependencies, Node `>= 22.6`):
+
+**Option A (Recommended right now): Clone from GitHub and symlink globally** *(runs `npm run build` automatically)*
 
 ```bash
-# Option A: run or install from npm (once published)
-npx diffpact doctor
-npm install -g diffpact
-
-# Option B: symlink globally from a local clone (runs npm run build automatically)
 git clone https://github.com/interface-delta/diffpact.git
 cd diffpact && npm link
+```
 
-# Option C: install globally from a local checkout
+**Option B: Install globally from a local checkout**
+
+```bash
 npm install -g /path/to/diffpact
+```
 
-# Verify installation & probe installed agent CLIs
+**Option C: Run or install from npm** *(coming soon — once published to npm)*
+
+```bash
+npx diffpact doctor
+npm install -g diffpact
+```
+
+**Verify your environment and try the 30-second self-contained quickstart demo:**
+
+```bash
 diffpact doctor
-
-# Try the 30-second self-contained quickstart demo (collateral edit, skipped test, self-certify block, raw-diff review)
 npm run quickstart
 ```
 
