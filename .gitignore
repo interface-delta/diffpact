@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.diffpact/
+*.tgz
+.DS_Store

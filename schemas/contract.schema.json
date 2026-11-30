@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://diffpact.dev/schemas/v0.1/contract.schema.json",
+  "title": "DiffpactTaskContractV01",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_id",
+    "task_type",
+    "mission",
+    "starting_sha",
+    "worktree",
+    "allowed_paths",
+    "forbidden_paths",
+    "required_checks",
+    "implementer_session"
+  ],
+  "properties": {
+    "schema_version": { "const": "diffpact-contract-v0.1" },
+    "task_id": { "type": "string", "minLength": 1 },
+    "task_type": { "type": "string", "enum": ["coding", "research"] },
+    "mission": { "type": "string", "minLength": 1 },
+    "starting_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "candidate_sha": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$" },
+    "worktree": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "branch": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "require_clean_start": { "type": "boolean" },
+        "require_clean_end": { "type": "boolean" }
+      }
+    },
+    "allowed_paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "read_only_paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "forbidden_paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "version_assertions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "kind", "key", "expected"],
+        "properties": {
+          "path": { "type": "string" },
+          "kind": { "type": "string", "enum": ["sha256", "json_pointer", "regex_exact"] },
+          "key": { "type": "string" },
+          "expected": { "type": "string" }
+        }
+      }
+    },
+    "interfacedelta_lockfile": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "must_remain_unmodified": { "type": "boolean" }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_budget_usd": { "type": "number", "minimum": 0 },
+        "reserved_budget_usd": { "type": "number", "minimum": 0 },
+        "delegation_depth": { "type": "integer", "minimum": 0 },
+        "max_delegation_depth": { "type": "integer", "minimum": 0 },
+        "parent_contract_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "required_checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "command"],
+        "properties": {
+          "id": { "type": "string" },
+          "command": { "type": "string" },
+          "cwd": { "type": "string" },
+          "timeout_sec": { "type": "integer", "minimum": 1 },
+          "forbid_skipped": { "type": "boolean" }
+        }
+      }
+    },
+    "advisory_checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "command"],
+        "properties": {
+          "id": { "type": "string" },
+          "command": { "type": "string" },
+          "cwd": { "type": "string" },
+          "timeout_sec": { "type": "integer", "minimum": 1 },
+          "forbid_skipped": { "type": "boolean" }
+        }
+      }
+    },
+    "allow_no_checks": { "type": "boolean" },
+    "allow_no_commit": { "type": "boolean" },
+    "implementer_session": { "$ref": "#/$defs/sessionIdentity" },
+    "review_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required_reviews": { "type": "integer", "minimum": 1 },
+        "require_non_self_certified": { "type": "boolean" },
+        "require_distinct_harness": { "type": "boolean" },
+        "require_raw_diff_inspection": { "type": "boolean" },
+        "canonical_integrator_agent_id": { "type": "string" }
+      }
+    },
+    "role_substitution": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["substitute_agent_id", "authorized_by", "task_id", "active", "spent"],
+      "properties": {
+        "substitute_agent_id": { "type": "string" },
+        "authorized_by": { "type": "string" },
+        "task_id": { "type": "string" },
+        "active": { "type": "boolean" },
+        "spent": { "type": "boolean" },
+        "reason": { "type": "string" }
+      }
+    }
+  },
+  "$defs": {
+    "sessionIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agent_id", "session_id", "harness"],
+      "properties": {
+        "agent_id": { "type": "string", "minLength": 1 },
+        "session_id": { "type": "string", "minLength": 1 },
+        "harness": {
+          "type": "string",
+          "enum": ["claude-code", "codex", "crush", "gemini-cli", "agy", "vercel-board", "manual", "other"]
+        },
+        "model": { "type": "string" }
+      }
+    }
+  }
+}

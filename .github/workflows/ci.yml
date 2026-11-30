@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: npm run quickstart
+      - name: Verify npm pack + isolated node_modules install
+        run: |
+          TARBALL=$(npm pack --silent | tail -n 1)
+          TMPDIR=$(mktemp -d)
+          cd "$TMPDIR"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund --ignore-scripts "$GITHUB_WORKSPACE/$TARBALL"
+          npx diffpact --help >/dev/null
+          node -e "import('diffpact').then(m => { if (typeof m.runVerify !== 'function') process.exit(1); console.log('ESM import OK'); })"

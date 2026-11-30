@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://diffpact.dev/schemas/v0.1/review.schema.json",
+  "title": "DiffpactReviewAttestationV01",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "review_sha256",
+    "contract_sha256",
+    "receipt_sha256",
+    "task_id",
+    "starting_sha",
+    "candidate_sha",
+    "raw_diff_sha256",
+    "evidence_lineage_id",
+    "inspected_raw_diff",
+    "implementer_session",
+    "reviewer_session",
+    "verdict",
+    "findings",
+    "summary",
+    "reviewed_at"
+  ],
+  "properties": {
+    "schema_version": { "const": "diffpact-review-v0.1" },
+    "review_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "contract_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "receipt_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "task_id": { "type": "string" },
+    "starting_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "candidate_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "raw_diff_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "evidence_lineage_id": { "type": "string" },
+    "inspected_raw_diff": { "type": "boolean" },
+    "attestation_mode": {
+      "type": "string",
+      "enum": ["wrapper-verified", "diff-sha-bound", "cli-explicit", "api"]
+    },
+    "attestation_hmac_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "implementer_session": { "$ref": "contract.schema.json#/$defs/sessionIdentity" },
+    "reviewer_session": { "$ref": "contract.schema.json#/$defs/sessionIdentity" },
+    "verdict": { "type": "string", "enum": ["approve", "reject"] },
+    "findings": { "type": "array", "items": { "type": "string" } },
+    "summary": { "type": "string" },
+    "reviewed_at": { "type": "string" }
+  }
+}
