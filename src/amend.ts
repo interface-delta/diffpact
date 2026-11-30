@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { canonicalSha256 } from './canonical-json.ts';
-import { commitExists, resolveRepoRoot } from './git.ts';
+import { commitExists, resolveCommitSha, resolveRepoRoot } from './git.ts';
 import { validateContract } from './schema.ts';
 import {
   EXIT_INCOMPLETE,
@@ -364,6 +364,7 @@ export function amendContract(options: AmendContractOptions): {
     };
   }
 
+  let resolvedUpdatedStartingSha: string | undefined;
   if (hasStartingShaRequest) {
     const workDir = options.cwd ?? path.dirname(contractAbs);
     let repoRoot: string;
@@ -376,19 +377,24 @@ export function amendContract(options: AmendContractOptions): {
       };
     }
 
-    if (!commitExists(repoRoot, requestedStartingSha)) {
+    const fullSha = resolveCommitSha(repoRoot, requestedStartingSha);
+    if (!fullSha || !commitExists(repoRoot, fullSha)) {
       return {
         exitCode: EXIT_STALE,
         error: `Commit "${requestedStartingSha}" does not exist in Git repository`
       };
     }
+    resolvedUpdatedStartingSha = fullSha;
   }
 
   const allowedMerge = mergeUniquePaths(contract.allowed_paths, rawAddAllowed);
   const readOnlyMerge = mergeUniquePaths(contract.read_only_paths ?? [], rawAddReadOnly);
   const forbiddenMerge = mergeUniquePaths(contract.forbidden_paths, rawAddForbidden);
 
-  const nextStartingSha = hasStartingShaRequest ? requestedStartingSha : contract.starting_sha;
+  const nextStartingSha =
+    hasStartingShaRequest && resolvedUpdatedStartingSha
+      ? resolvedUpdatedStartingSha
+      : contract.starting_sha;
   const startingShaChanged = nextStartingSha !== contract.starting_sha;
 
   const candidate: Record<string, unknown> = {

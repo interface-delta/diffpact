@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.4.3] — 2026-11-30
+
+### Security & Safety Fixes
+- **Fail-Closed CLI Argument Parsing Across All Subcommands:** Unrecognized CLI flags (e.g., passing `--decision request-changes` instead of `--verdict reject`) and missing option values now immediately fail closed with exit code `2` (`INCOMPLETE`) across every subcommand instead of being silently ignored.
+- **Required `--verdict <approve|reject>` on `diffpact review` (No Silent Approve Default):** Removed the dangerous implicit `approve` default on CLI `diffpact review`. Reviewers must explicitly pass `--verdict approve` or `--verdict reject`; omitting `--verdict`, passing an invalid verdict value, or passing `--decision` fails closed with exit `2` without writing a review attestation.
+
+### Added
+- **Global `--cwd <dir>` (`-C <dir>`) Option:** Supported consistently across all subcommands (`init`, `verify`, `diff`, `review`, `status`, `amend`, `report`, `merge-verify`, `exec`, `run`, `worktree`, `delegate`, `doctor`, `install-hooks`, `board`, `agy-verify-patch`, `hook`), validating that the target directory exists before execution.
+- **Short-SHA & Git Ref Resolution for `--starting-sha` and `--update-starting-sha`:** `diffpact init --starting-sha` and `diffpact amend --update-starting-sha` now resolve abbreviated short SHAs (e.g., 7-char commits) and Git refs (`HEAD~1`, branch names) via `git rev-parse --verify <ref>^{commit}` and persist the canonical 40-character lowercase SHA-1 in `.diffpact/contract.json`.
+- **Clean Pipe Exit (`EPIPE`):** Added a clean `stdout` `EPIPE` handler in `bin/diffpact.mjs` so piping output (e.g., `diffpact doctor | head`) exits `0` without stack traces.
+
+### Changed
+- Normalized `package.json` `bin.diffpact` path (`bin/diffpact.mjs`), preserved pre-emitted `.d.ts` declarations during `scripts/build.mjs` when `tsc` is absent, and updated SARIF 2.1.0 driver version to `0.4.3`.
+
+---
+
 ## [0.4.2] — 2026-11-30
 
 ### Added

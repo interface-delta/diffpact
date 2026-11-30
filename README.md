@@ -1,4 +1,4 @@
-# diffpact (`v0.4.2`)
+# diffpact (`v0.4.3`)
 
 **Local, stateless Git task contracts, deterministic diff boundaries, post-merge verification, and cross-harness review gates for multi-agent coding workflows.**
 

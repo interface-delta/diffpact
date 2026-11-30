@@ -52,6 +52,21 @@ export function commitExists(cwd: string, sha: string): boolean {
   }
 }
 
+/**
+ * Resolves a full SHA, abbreviated short SHA (e.g. 7 chars), or Git ref (e.g. HEAD~1, main)
+ * to its canonical 40-character lowercase commit SHA-1, or returns null if unresolvable.
+ */
+export function resolveCommitSha(cwd: string, refOrSha: string): string | null {
+  const trimmed = refOrSha.trim();
+  if (!trimmed || trimmed.includes('\0') || trimmed.startsWith('-')) return null;
+  try {
+    const resolved = runGitText(cwd, ['rev-parse', '--verify', '--quiet', `${trimmed}^{commit}`]).trim();
+    return /^[0-9a-f]{40}$/.test(resolved) ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
 export function isAncestor(cwd: string, ancestorSha: string, descendantSha: string): boolean {
   try {
     runGitBuffer(cwd, ['merge-base', '--is-ancestor', ancestorSha, descendantSha]);

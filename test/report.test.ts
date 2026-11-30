@@ -145,7 +145,7 @@ for (const [status, exitCode] of [['violation', 1], ['incomplete', 2], ['stale',
     assert.equal(sarif.version, '2.1.0');
     assert.equal(sarif.runs.length, 1);
     const run = sarif.runs[0];
-    assert.deepEqual(run.tool.driver, { name: 'diffpact', version: '0.4.2', rules: [{ id: 'BOUNDARY' }, { id: 'CHECK' }] });
+    assert.deepEqual(run.tool.driver, { name: 'diffpact', version: '0.4.3', rules: [{ id: 'BOUNDARY' }, { id: 'CHECK' }] });
     assert.equal(run.results.length, 3);
     assert.equal(run.results[0].ruleId, 'BOUNDARY');
     assert.equal(run.results[0].level, exitCode === 1 ? 'error' : 'warning');

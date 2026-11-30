@@ -593,3 +593,205 @@ test('v0.4.2: merge-verify --allow-untracked (--committed-only) ignores pre-exis
     repo.cleanup();
   }
 });
+
+test('v0.4.3: fail-closed unknown flags, required --verdict on review, global --cwd, and short-SHA resolution', () => {
+  const repo = makeTempRepo('dp-v043-safety-');
+  const outsideCwd = fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir();
+  try {
+    const shortBase = repo.baseSha.slice(0, 7);
+
+    // 1. `init --cwd <dir> --starting-sha <7-char-short-sha>` resolves to canonical 40-char SHA from outside cwd
+    const initProc = spawnSync(
+      process.execPath,
+      [
+        CLI_BIN,
+        'init',
+        '--cwd',
+        repo.dir,
+        '--task-id',
+        'v043-short-sha',
+        '--starting-sha',
+        shortBase,
+        '--implementer',
+        'codex-a:s1:codex',
+        '--allow',
+        'src/a.mjs',
+        '--check',
+        `ok=${process.execPath} -e "process.exit(0)"`
+      ],
+      { cwd: outsideCwd, encoding: 'utf8' }
+    );
+    assert.equal(initProc.status, 0, initProc.stderr);
+    const contract = JSON.parse(fs.readFileSync(path.join(repo.dir, '.diffpact/contract.json'), 'utf8')) as {
+      starting_sha: string;
+    };
+    assert.equal(contract.starting_sha, repo.baseSha);
+    assert.equal(contract.starting_sha.length, 40);
+
+    // Commit valid change in repo
+    fs.writeFileSync(path.join(repo.dir, 'src/a.mjs'), 'export const a = 42;\n');
+    execFileSync('git', ['add', 'src/a.mjs'], { cwd: repo.dir });
+    execFileSync('git', ['commit', '-m', 'feat: update a'], { cwd: repo.dir });
+    const headSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo.dir, encoding: 'utf8' }).trim();
+
+    // 2. `verify --cwd <dir>` runs against target repo from outside cwd!
+    const verifyProc = spawnSync(
+      process.execPath,
+      [CLI_BIN, 'verify', '--cwd', repo.dir],
+      { cwd: outsideCwd, encoding: 'utf8' }
+    );
+    assert.equal(verifyProc.status, 0, verifyProc.stderr);
+    assert.match(verifyProc.stdout, /diffpact verify: PASS \(exit 0\)/);
+
+    // Nonexistent --cwd fails closed (exit 2)
+    const badCwd = spawnSync(
+      process.execPath,
+      [CLI_BIN, 'verify', '--cwd', path.join(outsideCwd, 'nonexistent-dir-dp-v043')],
+      { cwd: outsideCwd, encoding: 'utf8' }
+    );
+    assert.equal(badCwd.status, 2);
+    assert.match(badCwd.stderr, /Directory not found for --cwd/);
+
+    // 3. Unknown flags fail closed (exit 2) across subcommands
+    for (const badArgs of [
+      ['verify', '--bogus-flag'],
+      ['status', '--nope'],
+      ['init', '--unknown-opt', 'x'],
+      ['merge-verify', '--from', repo.dir, '--wat']
+    ]) {
+      const p = spawnSync(process.execPath, [CLI_BIN, '--cwd', repo.dir, ...badArgs], {
+        cwd: outsideCwd,
+        encoding: 'utf8'
+      });
+      assert.equal(p.status, 2, `Expected exit 2 for ${badArgs.join(' ')}, got ${p.status}`);
+      assert.match(p.stderr, /Unknown option/);
+    }
+
+    // Get live diff SHA via `--cwd`
+    const diffProc = spawnSync(
+      process.execPath,
+      [CLI_BIN, '--json', 'diff', '--cwd', repo.dir],
+      { cwd: outsideCwd, encoding: 'utf8' }
+    );
+    assert.equal(diffProc.status, 0, diffProc.stderr);
+    const diffSha = (JSON.parse(diffProc.stdout) as { raw_diff_sha256: string }).raw_diff_sha256.slice(0, 16);
+
+    // 4. HIGH-PRIORITY SAFETY FIX: `review --decision request-changes` MUST fail closed (exit 2), NEVER silently approve!
+    const wrongFlagReview = spawnSync(
+      process.execPath,
+      [
+        CLI_BIN,
+        'review',
+        '--cwd',
+        repo.dir,
+        '--reviewer',
+        'claude-rev:r1:claude-code',
+        '--decision',
+        'request-changes',
+        '--diff-sha',
+        diffSha,
+        '--summary',
+        'Found 4 bugs'
+      ],
+      { cwd: outsideCwd, encoding: 'utf8' }
+    );
+    assert.equal(wrongFlagReview.status, 2);
+    assert.match(wrongFlagReview.stderr, /Unknown option "--decision"/);
+    assert.match(wrongFlagReview.stderr, /--verdict <approve\|reject>/);
+    assert.equal(fs.existsSync(path.join(repo.dir, '.diffpact/reviews')), false);
+
+    // Omitting --verdict MUST fail closed (exit 2), NEVER default to approve!
+    const missingVerdict = spawnSync(
+      process.execPath,
+      [
+        CLI_BIN,
+        'review',
+        '--cwd',
+        repo.dir,
+        '--reviewer',
+        'claude-rev:r1:claude-code',
+        '--diff-sha',
+        diffSha,
+        '--summary',
+        'Forgot verdict flag'
+      ],
+      { cwd: outsideCwd, encoding: 'utf8' }
+    );
+    assert.equal(missingVerdict.status, 2);
+    assert.match(missingVerdict.stderr, /Missing required --verdict/);
+    assert.equal(fs.existsSync(path.join(repo.dir, '.diffpact/reviews')), false);
+
+    // Invalid --verdict value (e.g. request-changes) MUST fail closed (exit 2)!
+    const invalidVerdict = spawnSync(
+      process.execPath,
+      [
+        CLI_BIN,
+        'review',
+        '--cwd',
+        repo.dir,
+        '--reviewer',
+        'claude-rev:r1:claude-code',
+        '--verdict',
+        'request-changes',
+        '--diff-sha',
+        diffSha
+      ],
+      { cwd: outsideCwd, encoding: 'utf8' }
+    );
+    assert.equal(invalidVerdict.status, 2);
+    assert.match(invalidVerdict.stderr, /Invalid --verdict "request-changes"/);
+
+    // Valid `--verdict approve` via `--cwd` succeeds and unlocks `status --require-review --cwd`
+    const okReview = spawnSync(
+      process.execPath,
+      [
+        CLI_BIN,
+        'review',
+        '--cwd',
+        repo.dir,
+        '--reviewer',
+        'claude-rev:r1:claude-code',
+        '--verdict',
+        'approve',
+        '--diff-sha',
+        diffSha,
+        '--summary',
+        'Verified raw diff'
+      ],
+      { cwd: outsideCwd, encoding: 'utf8' }
+    );
+    assert.equal(okReview.status, 0, okReview.stderr);
+
+    const statusProc = spawnSync(
+      process.execPath,
+      [CLI_BIN, 'status', '--cwd', repo.dir, '--require-review'],
+      { cwd: outsideCwd, encoding: 'utf8' }
+    );
+    assert.equal(statusProc.status, 0, statusProc.stderr);
+
+    // 5. `amend --cwd <dir> --update-starting-sha <7-char-short-sha>` resolves to 40-char SHA!
+    const amendProc = spawnSync(
+      process.execPath,
+      [
+        CLI_BIN,
+        'amend',
+        '--cwd',
+        repo.dir,
+        '--authorized-by',
+        'orch',
+        '--reason',
+        'Advance base using short SHA',
+        '--update-starting-sha',
+        headSha.slice(0, 7)
+      ],
+      { cwd: outsideCwd, encoding: 'utf8' }
+    );
+    assert.equal(amendProc.status, 0, amendProc.stderr);
+    const updatedContract = JSON.parse(fs.readFileSync(path.join(repo.dir, '.diffpact/contract.json'), 'utf8')) as {
+      starting_sha: string;
+    };
+    assert.equal(updatedContract.starting_sha, headSha);
+  } finally {
+    repo.cleanup();
+  }
+});

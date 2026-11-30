@@ -16,6 +16,7 @@ import {
   commitExists,
   ensureGitInfoExclude,
   isAncestor,
+  resolveCommitSha,
   resolveCurrentBranch,
   resolveHeadSha,
   resolveRepoRoot,
@@ -82,11 +83,17 @@ function readStdinUtf8(): string {
 }
 
 function printHelp(): void {
-  const text = `diffpact v0.4.2 — Stateless Git task contracts & cross-harness review gates
+  const text = `diffpact v0.4.3 — Stateless Git task contracts & cross-harness review gates
 
 Usage:
-  diffpact [--contract <path>] [--json] <command> [options]
+  diffpact [--cwd <dir>] [--contract <path>] [--json] <command> [options]
   diffpact <command> --help | diffpact help <command>
+
+Global Options:
+  --cwd <dir>, -C <dir>  Run command against target repo/worktree directory (default: current directory)
+  --contract <path>      Path to contract.json relative to cwd (default: .diffpact/contract.json)
+  --json                 Emit machine-readable JSON output
+  -h, --help             Show global or per-command help
 
 Commands:
   init                Create .diffpact/contract.json pinned to starting_sha
@@ -126,7 +133,7 @@ Options:
   --task-id <id>                Task identifier (default: task-001)
   --type <coding|research>      Task type; research enforces empty allowed_paths (default: coding)
   --mission <text>              Human-readable task description
-  --starting-sha <sha>          Pin starting commit SHA (default: current HEAD)
+  --starting-sha <sha|ref>      Pin starting commit (full SHA, short SHA, or Git ref; stored as 40-char SHA; default: HEAD)
   --branch <name>               Pin expected Git branch (default: current branch)
   --implementer <a:s:h>         Implementer identity "<agent_id>:<session_id>:<harness>"
                                 Harnesses: claude-code | codex | crush | gemini-cli | agy | vercel-board | manual | other
@@ -217,7 +224,7 @@ Options:
 Print the primary raw Git diff (starting_sha..HEAD) plus untracked files and the canonical
 raw_diff_sha256 token for use with "diffpact review --diff-sha <sha>".
 `,
-  review: `Usage: diffpact [--contract <path>] [--json] review --reviewer <a:s:h> (--diff-sha <sha> | --inspected-raw-diff) [options]
+  review: `Usage: diffpact [--cwd <dir>] [--contract <path>] [--json] review --reviewer <a:s:h> --verdict <approve|reject> (--diff-sha <sha> | --inspected-raw-diff) [options]
 
 Record a non-self-certified review attestation bound to contract_sha256, receipt_sha256, candidate_sha, and raw_diff_sha256.
 Set DIFFPACT_REVIEWER_SECRET in the orchestrator environment (automatically stripped from diffpact exec/run workers)
@@ -225,7 +232,7 @@ to HMAC-SHA256 sign and verify reviews so workers cannot forge reviewer attestat
 
 Options:
   --reviewer <a:s:h>            Reviewer identity "<agent_id>:<session_id>:<harness>" (must differ from implementer)
-  --verdict <approve|reject>    Review verdict (default: approve)
+  --verdict <approve|reject>    Review verdict (required; no default)
   --summary <text>              Concise review summary
   --finding <text>              Specific finding line (repeatable)
   --diff-sha <sha>              Bind review cryptographically to raw_diff_sha256 from "diffpact diff" (recommended; >=12 hex chars)
@@ -329,15 +336,35 @@ function printCommandHelp(cmd: string): boolean {
   return true;
 }
 
+function failCliArg(cmd: string, message: string, jsonOut: boolean): number {
+  const full = cmd ? `diffpact ${cmd}: ${message}` : `diffpact: ${message}`;
+  if (jsonOut) {
+    process.stdout.write(JSON.stringify({ exit_code: EXIT_INCOMPLETE, error: full }, null, 2) + '\n');
+  } else {
+    process.stderr.write(`${full}\n`);
+  }
+  return EXIT_INCOMPLETE;
+}
+
+function failUnknownFlag(cmd: string, flag: string, jsonOut: boolean, extraHint?: string): number {
+  const hint = extraHint ? ` ${extraHint}` : '';
+  return failCliArg(
+    cmd,
+    `Unknown option "${flag}". Run "diffpact ${cmd} --help" for valid options.${hint}`,
+    jsonOut
+  );
+}
+
 async function executeBoundedWorkerCommand(options: {
   contractPath: string;
+  cwd: string;
   childCmd: string[];
   resume: boolean;
   heartbeatSec: number;
   label: string;
 }): Promise<number> {
-  const { contractPath, childCmd, resume, heartbeatSec, label } = options;
-  const contractAbs = path.resolve(process.cwd(), contractPath);
+  const { contractPath, cwd, childCmd, resume, heartbeatSec, label } = options;
+  const contractAbs = path.resolve(cwd, contractPath);
   if (!fs.existsSync(contractAbs)) {
     process.stderr.write(`Missing contract at "${contractAbs}"\n`);
     return EXIT_INCOMPLETE;
@@ -351,7 +378,7 @@ async function executeBoundedWorkerCommand(options: {
     return EXIT_INCOMPLETE;
   }
 
-  const repoRoot = resolveRepoRoot(process.cwd());
+  const repoRoot = resolveRepoRoot(cwd);
   const headBefore = resolveHeadSha(repoRoot);
   if (!commitExists(repoRoot, contract.starting_sha)) {
     process.stderr.write(`starting_sha ${contract.starting_sha} missing\n`);
@@ -462,8 +489,10 @@ async function executeBoundedWorkerCommand(options: {
 
 export async function runCli(argv: string[]): Promise<number> {
   let contractPath = process.env.DIFFPACT_CONTRACT ?? '.diffpact/contract.json';
+  let cwdArg: string | undefined;
   let jsonOut = false;
   let helpRequested = false;
+  let missingGlobalValueFlag: string | undefined;
 
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -472,8 +501,18 @@ export async function runCli(argv: string[]): Promise<number> {
       rest.push('--', ...argv.slice(i + 1));
       break;
     }
-    if (arg === '--contract' && argv[i + 1]) {
-      contractPath = argv[++i]!;
+    if (arg === '--contract') {
+      if (!argv[i + 1]) {
+        missingGlobalValueFlag = '--contract';
+      } else {
+        contractPath = argv[++i]!;
+      }
+    } else if (arg === '--cwd' || arg === '-C') {
+      if (!argv[i + 1]) {
+        missingGlobalValueFlag = arg;
+      } else {
+        cwdArg = argv[++i]!;
+      }
     } else if (arg === '--json') {
       jsonOut = true;
     } else if (arg === '-h' || arg === '--help') {
@@ -495,14 +534,26 @@ export async function runCli(argv: string[]): Promise<number> {
     printHelp();
     return 0;
   }
+  if (missingGlobalValueFlag) {
+    return failCliArg(cmd ?? '', `Option "${missingGlobalValueFlag}" requires a value`, jsonOut);
+  }
   if (!cmd) {
     printHelp();
     return EXIT_INCOMPLETE;
   }
 
+  const workCwd = cwdArg ? path.resolve(process.cwd(), cwdArg) : process.cwd();
+  if (cwdArg) {
+    if (!fs.existsSync(workCwd) || !fs.statSync(workCwd).isDirectory()) {
+      return failCliArg(cmd, `Directory not found for --cwd: "${cwdArg}"`, jsonOut);
+    }
+  }
+
   const subArgs = rest.slice(1);
 
   if (cmd === 'print-config') {
+    const badFlag = subArgs.find((a) => a.startsWith('-'));
+    if (badFlag) return failUnknownFlag('print-config', badFlag, jsonOut);
     const kind = subArgs[0];
     if (kind === 'claude-code') process.stdout.write(generateClaudeCodeConfig(contractPath) + '\n');
     else if (kind === 'codex') process.stdout.write(generateCodexConfig(contractPath) + '\n');
@@ -535,20 +586,45 @@ export async function runCli(argv: string[]): Promise<number> {
 
     for (let i = 0; i < subArgs.length; i++) {
       const a = subArgs[i]!;
-      if (a === '--task-id' && subArgs[i + 1]) taskId = subArgs[++i]!;
-      else if (a === '--type' && subArgs[i + 1]) taskType = subArgs[++i]! as 'coding' | 'research';
-      else if (a === '--mission' && subArgs[i + 1]) mission = subArgs[++i]!;
-      else if (a === '--starting-sha' && subArgs[i + 1]) startingSha = subArgs[++i]!;
-      else if (a === '--branch' && subArgs[i + 1]) branch = subArgs[++i]!;
-      else if (a === '--implementer' && subArgs[i + 1]) implementerSpec = subArgs[++i]!;
-      else if (a === '--allow' && subArgs[i + 1]) allowedPaths.push(subArgs[++i]!);
-      else if (a === '--read-only' && subArgs[i + 1]) readOnlyPaths.push(subArgs[++i]!);
-      else if (a === '--forbid' && subArgs[i + 1]) forbiddenPaths.push(subArgs[++i]!);
-      else if (a === '--max-budget' && subArgs[i + 1]) maxBudgetUsd = Number(subArgs[++i]!);
-      else if (a === '--lockfile' && subArgs[i + 1]) lockfilePath = subArgs[++i]!;
-      else if (a === '--allow-no-checks') allowNoChecks = true;
-      else if (a === '--allow-no-commit') allowNoCommit = true;
-      else if (a === '--check' && subArgs[i + 1]) {
+      if (a === '--task-id') {
+        if (!subArgs[i + 1]) return failCliArg('init', 'Option "--task-id" requires a value', jsonOut);
+        taskId = subArgs[++i]!;
+      } else if (a === '--type') {
+        if (!subArgs[i + 1]) return failCliArg('init', 'Option "--type" requires a value', jsonOut);
+        taskType = subArgs[++i]! as 'coding' | 'research';
+      } else if (a === '--mission') {
+        if (!subArgs[i + 1]) return failCliArg('init', 'Option "--mission" requires a value', jsonOut);
+        mission = subArgs[++i]!;
+      } else if (a === '--starting-sha') {
+        if (!subArgs[i + 1]) return failCliArg('init', 'Option "--starting-sha" requires a value', jsonOut);
+        startingSha = subArgs[++i]!;
+      } else if (a === '--branch') {
+        if (!subArgs[i + 1]) return failCliArg('init', 'Option "--branch" requires a value', jsonOut);
+        branch = subArgs[++i]!;
+      } else if (a === '--implementer') {
+        if (!subArgs[i + 1]) return failCliArg('init', 'Option "--implementer" requires a value', jsonOut);
+        implementerSpec = subArgs[++i]!;
+      } else if (a === '--allow') {
+        if (!subArgs[i + 1]) return failCliArg('init', 'Option "--allow" requires a value', jsonOut);
+        allowedPaths.push(subArgs[++i]!);
+      } else if (a === '--read-only') {
+        if (!subArgs[i + 1]) return failCliArg('init', 'Option "--read-only" requires a value', jsonOut);
+        readOnlyPaths.push(subArgs[++i]!);
+      } else if (a === '--forbid') {
+        if (!subArgs[i + 1]) return failCliArg('init', 'Option "--forbid" requires a value', jsonOut);
+        forbiddenPaths.push(subArgs[++i]!);
+      } else if (a === '--max-budget') {
+        if (!subArgs[i + 1]) return failCliArg('init', 'Option "--max-budget" requires a value', jsonOut);
+        maxBudgetUsd = Number(subArgs[++i]!);
+      } else if (a === '--lockfile') {
+        if (!subArgs[i + 1]) return failCliArg('init', 'Option "--lockfile" requires a value', jsonOut);
+        lockfilePath = subArgs[++i]!;
+      } else if (a === '--allow-no-checks') {
+        allowNoChecks = true;
+      } else if (a === '--allow-no-commit') {
+        allowNoCommit = true;
+      } else if (a === '--check') {
+        if (!subArgs[i + 1]) return failCliArg('init', 'Option "--check" requires a value', jsonOut);
         const rawChk = subArgs[++i]!;
         const eq = rawChk.indexOf('=');
         if (eq === -1) {
@@ -560,7 +636,8 @@ export async function runCli(argv: string[]): Promise<number> {
             forbid_skipped: true
           });
         }
-      } else if (a === '--advisory-check' && subArgs[i + 1]) {
+      } else if (a === '--advisory-check') {
+        if (!subArgs[i + 1]) return failCliArg('init', 'Option "--advisory-check" requires a value', jsonOut);
         const rawChk = subArgs[++i]!;
         const eq = rawChk.indexOf('=');
         if (eq === -1) {
@@ -572,7 +649,8 @@ export async function runCli(argv: string[]): Promise<number> {
             forbid_skipped: false
           });
         }
-      } else if (a === '--check-timeout' && subArgs[i + 1]) {
+      } else if (a === '--check-timeout') {
+        if (!subArgs[i + 1]) return failCliArg('init', 'Option "--check-timeout" requires a value', jsonOut);
         const rawTo = subArgs[++i]!;
         const eq = rawTo.indexOf('=');
         if (eq > 0) {
@@ -581,6 +659,8 @@ export async function runCli(argv: string[]): Promise<number> {
             checkTimeouts.set(rawTo.slice(0, eq), sec);
           }
         }
+      } else {
+        return failUnknownFlag('init', a, jsonOut);
       }
     }
 
@@ -590,11 +670,17 @@ export async function runCli(argv: string[]): Promise<number> {
     }
 
     try {
-      const repoRoot = resolveRepoRoot(process.cwd());
-      const resolvedSha = startingSha || resolveHeadSha(repoRoot);
-      if (!commitExists(repoRoot, resolvedSha)) {
-        process.stderr.write(`starting_sha "${resolvedSha}" does not resolve to a commit\n`);
-        return EXIT_STALE;
+      const repoRoot = resolveRepoRoot(workCwd);
+      let resolvedSha: string;
+      if (startingSha) {
+        const canonical = resolveCommitSha(repoRoot, startingSha);
+        if (!canonical || !commitExists(repoRoot, canonical)) {
+          process.stderr.write(`starting_sha "${startingSha}" does not resolve to a commit\n`);
+          return EXIT_STALE;
+        }
+        resolvedSha = canonical;
+      } else {
+        resolvedSha = resolveHeadSha(repoRoot);
       }
       const resolvedBranch = branch || resolveCurrentBranch(repoRoot);
       const implementer = parseSessionSpec(implementerSpec, '--implementer');
@@ -644,7 +730,7 @@ export async function runCli(argv: string[]): Promise<number> {
         }
       });
 
-      const outAbs = path.resolve(process.cwd(), contractPath);
+      const outAbs = path.resolve(workCwd, contractPath);
       fs.mkdirSync(path.dirname(outAbs), { recursive: true });
       fs.writeFileSync(outAbs, JSON.stringify(contract, null, 2) + '\n');
       if (contractPath === '.diffpact/contract.json' || contractPath.startsWith('.diffpact/')) {
@@ -666,15 +752,19 @@ export async function runCli(argv: string[]): Promise<number> {
   if (cmd === 'verify') {
     let heartbeatSec = process.stderr.isTTY ? 0 : 30;
     for (let i = 0; i < subArgs.length; i++) {
-      if (subArgs[i] === '--heartbeat-sec' && subArgs[i + 1]) {
+      const a = subArgs[i]!;
+      if (a === '--heartbeat-sec') {
+        if (!subArgs[i + 1]) return failCliArg('verify', 'Option "--heartbeat-sec" requires a value', jsonOut);
         const parsed = Number(subArgs[++i]!);
         if (Number.isFinite(parsed) && parsed >= 0) heartbeatSec = parsed;
+      } else {
+        return failUnknownFlag('verify', a, jsonOut);
       }
     }
     const res =
       heartbeatSec > 0
-        ? await runVerifyAsync({ contractPath, heartbeatSec })
-        : runVerify({ contractPath });
+        ? await runVerifyAsync({ contractPath, cwd: workCwd, heartbeatSec })
+        : runVerify({ contractPath, cwd: workCwd });
     if (jsonOut) {
       process.stdout.write(JSON.stringify(res.receipt ?? { exit_code: res.exitCode, error: res.error }, null, 2) + '\n');
     } else if (res.receipt) {
@@ -698,14 +788,17 @@ export async function runCli(argv: string[]): Promise<number> {
   }
 
   if (cmd === 'diff') {
-    const contractAbs = path.resolve(process.cwd(), contractPath);
+    if (subArgs.length > 0) {
+      return failUnknownFlag('diff', subArgs[0]!, jsonOut);
+    }
+    const contractAbs = path.resolve(workCwd, contractPath);
     if (!fs.existsSync(contractAbs)) {
       process.stderr.write(`Missing contract at "${contractAbs}"\n`);
       return EXIT_INCOMPLETE;
     }
     try {
       const contract = validateContract(JSON.parse(fs.readFileSync(contractAbs, 'utf8')));
-      const repoRoot = resolveRepoRoot(process.cwd());
+      const repoRoot = resolveRepoRoot(workCwd);
       const headSha = resolveHeadSha(repoRoot);
       const snap = collectRepoChanges(repoRoot, contract.starting_sha, headSha);
       const patchText = runGitText(repoRoot, ['diff', '--binary', '-M', contract.starting_sha, headSha]);
@@ -754,17 +847,32 @@ export async function runCli(argv: string[]): Promise<number> {
 
     for (let i = 0; i < subArgs.length; i++) {
       const a = subArgs[i]!;
-      if (a === '--from' && subArgs[i + 1]) fromPaths.push(subArgs[++i]!);
-      else if (a === '--base' && subArgs[i + 1]) baseSha = subArgs[++i]!;
-      else if (a === '--allow-integration' && subArgs[i + 1]) allowIntegrationPaths.push(subArgs[++i]!);
-      else if (a === '--reason' && subArgs[i + 1]) integrationReason = subArgs[++i]!;
-      else if (a === '--allow-untracked' || a === '--committed-only') allowUntracked = true;
-      else if (a === '--write-receipt' && subArgs[i + 1]) receiptPath = subArgs[++i]!;
-      else if (a === '--no-write') writeReceipt = false;
-      else if (a === '--heartbeat-sec' && subArgs[i + 1]) {
+      if (a === '--from') {
+        if (!subArgs[i + 1]) return failCliArg('merge-verify', 'Option "--from" requires a value', jsonOut);
+        fromPaths.push(subArgs[++i]!);
+      } else if (a === '--base') {
+        if (!subArgs[i + 1]) return failCliArg('merge-verify', 'Option "--base" requires a value', jsonOut);
+        baseSha = subArgs[++i]!;
+      } else if (a === '--allow-integration') {
+        if (!subArgs[i + 1]) return failCliArg('merge-verify', 'Option "--allow-integration" requires a value', jsonOut);
+        allowIntegrationPaths.push(subArgs[++i]!);
+      } else if (a === '--reason') {
+        if (!subArgs[i + 1]) return failCliArg('merge-verify', 'Option "--reason" requires a value', jsonOut);
+        integrationReason = subArgs[++i]!;
+      } else if (a === '--allow-untracked' || a === '--committed-only') {
+        allowUntracked = true;
+      } else if (a === '--write-receipt') {
+        if (!subArgs[i + 1]) return failCliArg('merge-verify', 'Option "--write-receipt" requires a value', jsonOut);
+        receiptPath = subArgs[++i]!;
+      } else if (a === '--no-write') {
+        writeReceipt = false;
+      } else if (a === '--heartbeat-sec') {
+        if (!subArgs[i + 1]) return failCliArg('merge-verify', 'Option "--heartbeat-sec" requires a value', jsonOut);
         const parsed = Number(subArgs[++i]!);
         if (Number.isFinite(parsed) && parsed >= 0) heartbeatSec = parsed;
-      } else if (!a.startsWith('-')) {
+      } else if (a.startsWith('-')) {
+        return failUnknownFlag('merge-verify', a, jsonOut);
+      } else {
         fromPaths.push(a);
       }
     }
@@ -778,6 +886,7 @@ export async function runCli(argv: string[]): Promise<number> {
 
     const res = await runMergeVerify({
       fromPaths,
+      cwd: workCwd,
       baseSha,
       ...(allowIntegrationPaths.length > 0 ? { allowIntegrationPaths } : {}),
       ...(integrationReason ? { integrationReason } : {}),
@@ -844,15 +953,20 @@ export async function runCli(argv: string[]): Promise<number> {
     let heartbeatSec = process.stderr.isTTY ? 0 : 30;
     for (let i = 0; i < preFlags.length; i++) {
       const a = preFlags[i]!;
-      if (a === '--resume' || a === '--allow-in-scope-dirty') resume = true;
-      else if (a === '--heartbeat-sec' && preFlags[i + 1]) {
+      if (a === '--resume' || a === '--allow-in-scope-dirty') {
+        resume = true;
+      } else if (a === '--heartbeat-sec') {
+        if (!preFlags[i + 1]) return failCliArg(cmd, 'Option "--heartbeat-sec" requires a value', jsonOut);
         const parsed = Number(preFlags[++i]!);
         if (Number.isFinite(parsed) && parsed >= 0) heartbeatSec = parsed;
+      } else {
+        return failUnknownFlag(cmd, a, jsonOut);
       }
     }
 
     return executeBoundedWorkerCommand({
       contractPath,
+      cwd: workCwd,
       childCmd,
       resume,
       heartbeatSec,
@@ -873,17 +987,34 @@ export async function runCli(argv: string[]): Promise<number> {
 
     for (let i = 0; i < subArgs.length; i++) {
       const a = subArgs[i]!;
-      if (a === '--harness' && subArgs[i + 1]) harnessRaw = subArgs[++i]!;
-      else if (a === '--model' && subArgs[i + 1]) model = subArgs[++i]!;
-      else if (a === '--reasoning-effort' && subArgs[i + 1]) reasoningEffort = subArgs[++i]!;
-      else if (a === '--data-dir' && subArgs[i + 1]) dataDir = subArgs[++i]!;
-      else if (a === '--prompt' && subArgs[i + 1]) prompt = subArgs[++i]!;
-      else if (a === '--prompt-file' && subArgs[i + 1]) promptFile = subArgs[++i]!;
-      else if (a === '--resume' || a === '--allow-in-scope-dirty') resume = true;
-      else if (a === '--dry-run') dryRun = true;
-      else if (a === '--heartbeat-sec' && subArgs[i + 1]) {
+      if (a === '--harness') {
+        if (!subArgs[i + 1]) return failCliArg('run', 'Option "--harness" requires a value', jsonOut);
+        harnessRaw = subArgs[++i]!;
+      } else if (a === '--model') {
+        if (!subArgs[i + 1]) return failCliArg('run', 'Option "--model" requires a value', jsonOut);
+        model = subArgs[++i]!;
+      } else if (a === '--reasoning-effort') {
+        if (!subArgs[i + 1]) return failCliArg('run', 'Option "--reasoning-effort" requires a value', jsonOut);
+        reasoningEffort = subArgs[++i]!;
+      } else if (a === '--data-dir') {
+        if (!subArgs[i + 1]) return failCliArg('run', 'Option "--data-dir" requires a value', jsonOut);
+        dataDir = subArgs[++i]!;
+      } else if (a === '--prompt') {
+        if (!subArgs[i + 1]) return failCliArg('run', 'Option "--prompt" requires a value', jsonOut);
+        prompt = subArgs[++i]!;
+      } else if (a === '--prompt-file') {
+        if (!subArgs[i + 1]) return failCliArg('run', 'Option "--prompt-file" requires a value', jsonOut);
+        promptFile = subArgs[++i]!;
+      } else if (a === '--resume' || a === '--allow-in-scope-dirty') {
+        resume = true;
+      } else if (a === '--dry-run') {
+        dryRun = true;
+      } else if (a === '--heartbeat-sec') {
+        if (!subArgs[i + 1]) return failCliArg('run', 'Option "--heartbeat-sec" requires a value', jsonOut);
         const parsed = Number(subArgs[++i]!);
         if (Number.isFinite(parsed) && parsed >= 0) heartbeatSec = parsed;
+      } else {
+        return failUnknownFlag('run', a, jsonOut);
       }
     }
 
@@ -906,7 +1037,7 @@ export async function runCli(argv: string[]): Promise<number> {
     }
 
     if (promptFile) {
-      const absPrompt = path.resolve(process.cwd(), promptFile);
+      const absPrompt = path.resolve(workCwd, promptFile);
       if (!fs.existsSync(absPrompt)) {
         process.stderr.write(`Prompt file not found: "${absPrompt}"\n`);
         return EXIT_INCOMPLETE;
@@ -918,7 +1049,7 @@ export async function runCli(argv: string[]): Promise<number> {
       return EXIT_INCOMPLETE;
     }
 
-    const repoRoot = resolveRepoRoot(process.cwd());
+    const repoRoot = resolveRepoRoot(workCwd);
     const built = buildHarnessCommand({ harness, repoRoot, prompt, model, reasoningEffort, dataDir });
     if (dryRun) {
       if (jsonOut) {
@@ -938,6 +1069,7 @@ export async function runCli(argv: string[]): Promise<number> {
     }
     return executeBoundedWorkerCommand({
       contractPath,
+      cwd: workCwd,
       childCmd: [built.bin, ...built.args],
       resume,
       heartbeatSec,
@@ -955,11 +1087,24 @@ export async function runCli(argv: string[]): Promise<number> {
       const nodeModulesDirs: string[] = [];
       for (let i = 1; i < subArgs.length; i++) {
         const a = subArgs[i]!;
-        if (a === '--branch' && subArgs[i + 1]) branch = subArgs[++i]!;
-        else if (a === '--from' && subArgs[i + 1]) fromRef = subArgs[++i]!;
-        else if (a === '--share-node-modules') shareNodeModules = true;
-        else if (a === '--node-modules-dir' && subArgs[i + 1]) nodeModulesDirs.push(subArgs[++i]!);
-        else if (!a.startsWith('-') && !dir) dir = a;
+        if (a === '--branch') {
+          if (!subArgs[i + 1]) return failCliArg('worktree', 'Option "--branch" requires a value', jsonOut);
+          branch = subArgs[++i]!;
+        } else if (a === '--from') {
+          if (!subArgs[i + 1]) return failCliArg('worktree', 'Option "--from" requires a value', jsonOut);
+          fromRef = subArgs[++i]!;
+        } else if (a === '--share-node-modules') {
+          shareNodeModules = true;
+        } else if (a === '--node-modules-dir') {
+          if (!subArgs[i + 1]) return failCliArg('worktree', 'Option "--node-modules-dir" requires a value', jsonOut);
+          nodeModulesDirs.push(subArgs[++i]!);
+        } else if (a.startsWith('-')) {
+          return failUnknownFlag('worktree', a, jsonOut);
+        } else if (!dir) {
+          dir = a;
+        } else {
+          return failCliArg('worktree', `Unexpected extra positional argument "${a}"`, jsonOut);
+        }
       }
       if (!dir || !branch) {
         process.stderr.write(
@@ -969,6 +1114,7 @@ export async function runCli(argv: string[]): Promise<number> {
       }
       try {
         const res = createManagedWorktree({
+          cwd: workCwd,
           dir,
           branch,
           fromRef,
@@ -1010,9 +1156,13 @@ export async function runCli(argv: string[]): Promise<number> {
         else if (a === '--force-delete-branch') forceDeleteBranch = true;
         else if (a === '--force') force = true;
         else if (a === '--require-verified') requireVerified = true;
-        else if (a === '--archive-dir' && subArgs[i + 1]) archiveDir = subArgs[++i]!;
-        else if (a === '--no-archive') noArchive = true;
-        else if (!a.startsWith('-') && !dir) dir = a;
+        else if (a === '--archive-dir') {
+          if (!subArgs[i + 1]) return failCliArg('worktree', 'Option "--archive-dir" requires a value', jsonOut);
+          archiveDir = subArgs[++i]!;
+        } else if (a === '--no-archive') noArchive = true;
+        else if (a.startsWith('-')) return failUnknownFlag('worktree', a, jsonOut);
+        else if (!dir) dir = a;
+        else return failCliArg('worktree', `Unexpected extra positional argument "${a}"`, jsonOut);
       }
       if (!dir) {
         process.stderr.write(
@@ -1021,6 +1171,7 @@ export async function runCli(argv: string[]): Promise<number> {
         return EXIT_INCOMPLETE;
       }
       const res = removeManagedWorktree({
+        cwd: workCwd,
         dir,
         deleteBranch,
         forceDeleteBranch,
@@ -1050,7 +1201,7 @@ export async function runCli(argv: string[]): Promise<number> {
 
   if (cmd === 'review') {
     let reviewerSpec = '';
-    let verdict: 'approve' | 'reject' = 'approve';
+    let verdictRaw: string | undefined;
     let summary = 'Independent diff review completed';
     let adapter = '';
     let explicitInspectedRawDiff = false;
@@ -1065,21 +1216,45 @@ export async function runCli(argv: string[]): Promise<number> {
 
     for (let i = 0; i < flagArgs.length; i++) {
       const a = flagArgs[i]!;
-      if (a === '--reviewer' && flagArgs[i + 1]) reviewerSpec = flagArgs[++i]!;
-      else if (a === '--verdict' && flagArgs[i + 1]) verdict = flagArgs[++i]! as 'approve' | 'reject';
-      else if (a === '--summary' && flagArgs[i + 1]) summary = flagArgs[++i]!;
-      else if (a === '--finding' && flagArgs[i + 1]) findings.push(flagArgs[++i]!);
-      else if (a === '--adapter' && flagArgs[i + 1]) adapter = flagArgs[++i]!;
-      else if (a === '--lineage' && flagArgs[i + 1]) lineageId = flagArgs[++i]!;
-      else if (a === '--diff-sha' && flagArgs[i + 1]) diffSha = flagArgs[++i]!;
-      else if (a === '--inspected-raw-diff') explicitInspectedRawDiff = true;
-      else if (a === '--summary-only') summaryOnly = true;
+      if (a === '--reviewer') {
+        if (!flagArgs[i + 1]) return failCliArg('review', 'Option "--reviewer" requires a value', jsonOut);
+        reviewerSpec = flagArgs[++i]!;
+      } else if (a === '--verdict') {
+        if (!flagArgs[i + 1]) return failCliArg('review', 'Option "--verdict" requires a value ("approve" or "reject")', jsonOut);
+        verdictRaw = flagArgs[++i]!;
+      } else if (a === '--summary') {
+        if (!flagArgs[i + 1]) return failCliArg('review', 'Option "--summary" requires a value', jsonOut);
+        summary = flagArgs[++i]!;
+      } else if (a === '--finding') {
+        if (!flagArgs[i + 1]) return failCliArg('review', 'Option "--finding" requires a value', jsonOut);
+        findings.push(flagArgs[++i]!);
+      } else if (a === '--adapter') {
+        if (!flagArgs[i + 1]) return failCliArg('review', 'Option "--adapter" requires a value', jsonOut);
+        adapter = flagArgs[++i]!;
+      } else if (a === '--lineage') {
+        if (!flagArgs[i + 1]) return failCliArg('review', 'Option "--lineage" requires a value', jsonOut);
+        lineageId = flagArgs[++i]!;
+      } else if (a === '--diff-sha') {
+        if (!flagArgs[i + 1]) return failCliArg('review', 'Option "--diff-sha" requires a value', jsonOut);
+        diffSha = flagArgs[++i]!;
+      } else if (a === '--inspected-raw-diff') {
+        explicitInspectedRawDiff = true;
+      } else if (a === '--summary-only') {
+        summaryOnly = true;
+      } else {
+        const hint =
+          a === '--decision' || a === '--status' || a === '--result'
+            ? 'Use --verdict <approve|reject>.'
+            : undefined;
+        return failUnknownFlag('review', a, jsonOut, hint);
+      }
     }
 
     if (adapter === 'codex' && wrappedArgs.length > 0) {
       const reviewerAgentId = reviewerSpec.split(':')[0] || 'codex-reviewer';
       const res = runWrappedCodexReview({
         contractPath,
+        cwd: workCwd,
         reviewerAgentId,
         commandArgs: wrappedArgs,
         inspectedRawDiff: !summaryOnly,
@@ -1094,6 +1269,22 @@ export async function runCli(argv: string[]): Promise<number> {
       }
       return res.exitCode;
     }
+
+    if (!verdictRaw) {
+      return failCliArg(
+        'review',
+        'Missing required --verdict <approve|reject> option (verdict never defaults to approve).',
+        jsonOut
+      );
+    }
+    if (verdictRaw !== 'approve' && verdictRaw !== 'reject') {
+      return failCliArg(
+        'review',
+        `Invalid --verdict "${verdictRaw}". Expected "approve" or "reject".`,
+        jsonOut
+      );
+    }
+    const verdict: 'approve' | 'reject' = verdictRaw;
 
     // On CLI, raw-diff inspection is NEVER silently assumed true; reviewer must pass --diff-sha <sha> or --inspected-raw-diff
     const inspectedRawDiff = !summaryOnly && (explicitInspectedRawDiff || Boolean(diffSha));
@@ -1112,6 +1303,7 @@ export async function runCli(argv: string[]): Promise<number> {
       const reviewer = parseSessionSpec(reviewerSpec, '--reviewer');
       const res = runReview({
         contractPath,
+        cwd: workCwd,
         reviewer,
         verdict,
         summary,
@@ -1145,10 +1337,16 @@ export async function runCli(argv: string[]): Promise<number> {
     let integratorAgentId: string | undefined;
     for (let i = 0; i < subArgs.length; i++) {
       const a = subArgs[i]!;
-      if (a === '--require-review') requireReview = true;
-      else if (a === '--integrator' && subArgs[i + 1]) integratorAgentId = subArgs[++i]!;
+      if (a === '--require-review') {
+        requireReview = true;
+      } else if (a === '--integrator') {
+        if (!subArgs[i + 1]) return failCliArg('status', 'Option "--integrator" requires a value', jsonOut);
+        integratorAgentId = subArgs[++i]!;
+      } else {
+        return failUnknownFlag('status', a, jsonOut);
+      }
     }
-    const st = checkStatus({ contractPath, requireReview, integratorAgentId });
+    const st = checkStatus({ contractPath, cwd: workCwd, requireReview, integratorAgentId });
     if (jsonOut) {
       process.stdout.write(JSON.stringify(st, null, 2) + '\n');
     } else {
@@ -1168,19 +1366,37 @@ export async function runCli(argv: string[]): Promise<number> {
 
     for (let i = 0; i < subArgs.length; i++) {
       const a = subArgs[i]!;
-      if (a === '--subtask-id' && subArgs[i + 1]) subtaskId = subArgs[++i]!;
-      else if (a === '--mission' && subArgs[i + 1]) mission = subArgs[++i]!;
-      else if (a === '--implementer' && subArgs[i + 1]) implementerSpec = subArgs[++i]!;
-      else if (a === '--allow' && subArgs[i + 1]) allowedPaths.push(subArgs[++i]!);
-      else if (a === '--budget' && subArgs[i + 1]) budgetUsd = Number(subArgs[++i]!);
-      else if (a === '--branch' && subArgs[i + 1]) branch = subArgs[++i]!;
-      else if (a === '--worktree' && subArgs[i + 1]) worktreePath = subArgs[++i]!;
+      if (a === '--subtask-id') {
+        if (!subArgs[i + 1]) return failCliArg('delegate', 'Option "--subtask-id" requires a value', jsonOut);
+        subtaskId = subArgs[++i]!;
+      } else if (a === '--mission') {
+        if (!subArgs[i + 1]) return failCliArg('delegate', 'Option "--mission" requires a value', jsonOut);
+        mission = subArgs[++i]!;
+      } else if (a === '--implementer') {
+        if (!subArgs[i + 1]) return failCliArg('delegate', 'Option "--implementer" requires a value', jsonOut);
+        implementerSpec = subArgs[++i]!;
+      } else if (a === '--allow') {
+        if (!subArgs[i + 1]) return failCliArg('delegate', 'Option "--allow" requires a value', jsonOut);
+        allowedPaths.push(subArgs[++i]!);
+      } else if (a === '--budget') {
+        if (!subArgs[i + 1]) return failCliArg('delegate', 'Option "--budget" requires a value', jsonOut);
+        budgetUsd = Number(subArgs[++i]!);
+      } else if (a === '--branch') {
+        if (!subArgs[i + 1]) return failCliArg('delegate', 'Option "--branch" requires a value', jsonOut);
+        branch = subArgs[++i]!;
+      } else if (a === '--worktree') {
+        if (!subArgs[i + 1]) return failCliArg('delegate', 'Option "--worktree" requires a value', jsonOut);
+        worktreePath = subArgs[++i]!;
+      } else {
+        return failUnknownFlag('delegate', a, jsonOut);
+      }
     }
 
     try {
       const implementer = parseSessionSpec(implementerSpec, '--implementer');
       const res = createDelegatedSubcontract({
         parentContractPath: contractPath,
+        cwd: workCwd,
         subtaskId,
         mission,
         allowedPaths,
@@ -1206,8 +1422,12 @@ export async function runCli(argv: string[]): Promise<number> {
   if (cmd === 'hook' || cmd === 'gate') {
     const firstArgIsJson = Boolean(subArgs[0]?.trim().startsWith('{'));
     const target = firstArgIsJson ? 'auto' : (subArgs[0] ?? 'auto');
+    if (target.startsWith('-')) {
+      return failUnknownFlag(cmd, target, jsonOut);
+    }
     const rawArgPayload = firstArgIsJson ? subArgs[0] : subArgs[1];
     const stdinText = rawArgPayload ?? readStdinUtf8();
+    const resolvedContractPath = cwdArg ? path.resolve(workCwd, contractPath) : contractPath;
 
     let payload: Record<string, unknown> = {};
     if (stdinText.trim()) {
@@ -1234,11 +1454,11 @@ export async function runCli(argv: string[]): Promise<number> {
     }
 
     let res;
-    if (resolvedTarget === 'claude-code') res = handleClaudeCodeHook(payload, contractPath);
-    else if (resolvedTarget === 'codex') res = handleCodexHook(payload, contractPath);
-    else if (resolvedTarget === 'codex-notify') res = handleCodexNotify(payload, contractPath);
-    else if (resolvedTarget === 'gemini') res = handleGeminiCliHook(payload, contractPath);
-    else if (resolvedTarget === 'agy') res = handleAgyHook(payload, contractPath);
+    if (resolvedTarget === 'claude-code') res = handleClaudeCodeHook(payload, resolvedContractPath);
+    else if (resolvedTarget === 'codex') res = handleCodexHook(payload, resolvedContractPath);
+    else if (resolvedTarget === 'codex-notify') res = handleCodexNotify(payload, resolvedContractPath);
+    else if (resolvedTarget === 'gemini') res = handleGeminiCliHook(payload, resolvedContractPath);
+    else if (resolvedTarget === 'agy') res = handleAgyHook(payload, resolvedContractPath);
     else {
       process.stderr.write(`Unknown hook target "${resolvedTarget}"\n`);
       return 2;
@@ -1256,10 +1476,19 @@ export async function runCli(argv: string[]): Promise<number> {
     const positionals: string[] = [];
     for (let i = 0; i < subArgs.length; i++) {
       const a = subArgs[i]!;
-      if (a === '--vb-bin' && subArgs[i + 1]) vbBin = subArgs[++i]!;
-      else if (a === '--no-require-review') requireReview = false;
-      else if (a === '--message' && subArgs[i + 1]) summaryMessage = subArgs[++i]!;
-      else positionals.push(a);
+      if (a === '--vb-bin') {
+        if (!subArgs[i + 1]) return failCliArg('board', 'Option "--vb-bin" requires a value', jsonOut);
+        vbBin = subArgs[++i]!;
+      } else if (a === '--no-require-review') {
+        requireReview = false;
+      } else if (a === '--message') {
+        if (!subArgs[i + 1]) return failCliArg('board', 'Option "--message" requires a value', jsonOut);
+        summaryMessage = subArgs[++i]!;
+      } else if (a.startsWith('-')) {
+        return failUnknownFlag('board', a, jsonOut);
+      } else {
+        positionals.push(a);
+      }
     }
     const action = positionals[0];
     const taskId = positionals[1];
@@ -1269,7 +1498,7 @@ export async function runCli(argv: string[]): Promise<number> {
     }
 
     if (action === 'post-contract') {
-      const r = boardPostContract({ contractPath, taskId, vbBin });
+      const r = boardPostContract({ contractPath, cwd: workCwd, taskId, vbBin });
       if (jsonOut) process.stdout.write(JSON.stringify(r) + '\n');
       else process.stdout.write(r.message + '\n');
       return r.exitCode;
@@ -1277,6 +1506,7 @@ export async function runCli(argv: string[]): Promise<number> {
     if (action === 'complete') {
       const r = boardCompleteGate({
         contractPath,
+        cwd: workCwd,
         taskId,
         vbBin,
         requireReview,
@@ -1295,6 +1525,7 @@ export async function runCli(argv: string[]): Promise<number> {
     const positionals: string[] = [];
     for (const a of subArgs) {
       if (a === '--allow-empty') allowEmpty = true;
+      else if (a.startsWith('-')) return failUnknownFlag('agy-verify-patch', a, jsonOut);
       else positionals.push(a);
     }
     const patchPath = positionals[0];
@@ -1302,7 +1533,7 @@ export async function runCli(argv: string[]): Promise<number> {
       process.stderr.write('Usage: diffpact agy-verify-patch <patch-file> [--allow-empty]\n');
       return EXIT_INCOMPLETE;
     }
-    const r = verifyAgyWorkerPatch({ contractPath, patchPath, allowEmpty });
+    const r = verifyAgyWorkerPatch({ contractPath, cwd: workCwd, patchPath, allowEmpty });
     if (jsonOut) {
       process.stdout.write(JSON.stringify(r, null, 2) + '\n');
     } else if (r.exitCode === 0) {
@@ -1314,12 +1545,7 @@ export async function runCli(argv: string[]): Promise<number> {
   }
 
   if (cmd === 'amend') {
-    if (subArgs.includes('--history')) {
-      const hist = readAmendmentHistory(contractPath);
-      if (jsonOut) process.stdout.write(JSON.stringify(hist, null, 2) + '\n');
-      else process.stdout.write(`Amendments: ${hist.entries.length} (valid=${hist.valid})\n`);
-      return hist.valid ? EXIT_PASS : EXIT_VIOLATION;
-    }
+    let showHistory = false;
     let authorizedBy = '';
     let reason = '';
     let updateStartingSha: string | undefined;
@@ -1328,15 +1554,39 @@ export async function runCli(argv: string[]): Promise<number> {
     const addForbiddenPaths: string[] = [];
     for (let i = 0; i < subArgs.length; i++) {
       const a = subArgs[i]!;
-      if (a === '--authorized-by' && subArgs[i + 1]) authorizedBy = subArgs[++i]!;
-      else if (a === '--reason' && subArgs[i + 1]) reason = subArgs[++i]!;
-      else if (a === '--add-allow' && subArgs[i + 1]) addAllowedPaths.push(subArgs[++i]!);
-      else if (a === '--add-read-only' && subArgs[i + 1]) addReadOnlyPaths.push(subArgs[++i]!);
-      else if (a === '--add-forbid' && subArgs[i + 1]) addForbiddenPaths.push(subArgs[++i]!);
-      else if (a === '--update-starting-sha' && subArgs[i + 1]) updateStartingSha = subArgs[++i]!;
+      if (a === '--history') {
+        showHistory = true;
+      } else if (a === '--authorized-by') {
+        if (!subArgs[i + 1]) return failCliArg('amend', 'Option "--authorized-by" requires a value', jsonOut);
+        authorizedBy = subArgs[++i]!;
+      } else if (a === '--reason') {
+        if (!subArgs[i + 1]) return failCliArg('amend', 'Option "--reason" requires a value', jsonOut);
+        reason = subArgs[++i]!;
+      } else if (a === '--add-allow') {
+        if (!subArgs[i + 1]) return failCliArg('amend', 'Option "--add-allow" requires a value', jsonOut);
+        addAllowedPaths.push(subArgs[++i]!);
+      } else if (a === '--add-read-only') {
+        if (!subArgs[i + 1]) return failCliArg('amend', 'Option "--add-read-only" requires a value', jsonOut);
+        addReadOnlyPaths.push(subArgs[++i]!);
+      } else if (a === '--add-forbid') {
+        if (!subArgs[i + 1]) return failCliArg('amend', 'Option "--add-forbid" requires a value', jsonOut);
+        addForbiddenPaths.push(subArgs[++i]!);
+      } else if (a === '--update-starting-sha') {
+        if (!subArgs[i + 1]) return failCliArg('amend', 'Option "--update-starting-sha" requires a value', jsonOut);
+        updateStartingSha = subArgs[++i]!;
+      } else {
+        return failUnknownFlag('amend', a, jsonOut);
+      }
+    }
+    if (showHistory) {
+      const hist = readAmendmentHistory(contractPath, workCwd);
+      if (jsonOut) process.stdout.write(JSON.stringify(hist, null, 2) + '\n');
+      else process.stdout.write(`Amendments: ${hist.entries.length} (valid=${hist.valid})\n`);
+      return hist.valid ? EXIT_PASS : EXIT_VIOLATION;
     }
     const res = amendContract({
       contractPath,
+      cwd: workCwd,
       authorizedBy,
       reason,
       addAllowedPaths,
@@ -1346,8 +1596,9 @@ export async function runCli(argv: string[]): Promise<number> {
     });
     if (res.exitCode === 0 && res.entry) {
       try {
-        const parsed = validateContract(JSON.parse(fs.readFileSync(path.resolve(process.cwd(), contractPath), 'utf8')));
-        appendLedgerEvent(contractPath, {
+        const contractAbs = path.resolve(workCwd, contractPath);
+        const parsed = validateContract(JSON.parse(fs.readFileSync(contractAbs, 'utf8')));
+        appendLedgerEvent(contractAbs, {
           kind: 'amend',
           task_id: parsed.task_id,
           exit_code: 0,
@@ -1371,7 +1622,10 @@ export async function runCli(argv: string[]): Promise<number> {
   }
 
   if (cmd === 'doctor') {
-    const doc = runDoctor();
+    if (subArgs.length > 0) {
+      return failUnknownFlag('doctor', subArgs[0]!, jsonOut);
+    }
+    const doc = runDoctor({ cwd: workCwd });
     if (jsonOut) {
       process.stdout.write(JSON.stringify(doc, null, 2) + '\n');
     } else {
@@ -1394,18 +1648,28 @@ export async function runCli(argv: string[]): Promise<number> {
   }
 
   if (cmd === 'install-hooks') {
-    const target = subArgs.find((a) => !a.startsWith('-')) as
-      | 'claude-code'
-      | 'codex'
-      | 'gemini'
-      | 'agy'
-      | undefined;
-    const excludeInGitInfo = subArgs.includes('--exclude');
+    let target: 'claude-code' | 'codex' | 'gemini' | 'agy' | undefined;
+    let excludeInGitInfo = false;
+    for (let i = 0; i < subArgs.length; i++) {
+      const a = subArgs[i]!;
+      if (a === '--exclude') {
+        excludeInGitInfo = true;
+      } else if (a === '--harness') {
+        if (!subArgs[i + 1]) return failCliArg('install-hooks', 'Option "--harness" requires a value', jsonOut);
+        target = subArgs[++i]! as 'claude-code' | 'codex' | 'gemini' | 'agy';
+      } else if (a.startsWith('-')) {
+        return failUnknownFlag('install-hooks', a, jsonOut);
+      } else if (!target) {
+        target = a as 'claude-code' | 'codex' | 'gemini' | 'agy';
+      } else {
+        return failCliArg('install-hooks', `Unexpected extra argument "${a}"`, jsonOut);
+      }
+    }
     if (!target || !['claude-code', 'codex', 'gemini', 'agy'].includes(target)) {
       process.stderr.write('Usage: diffpact install-hooks <claude-code|codex|gemini|agy> [--exclude]\n');
       return EXIT_INCOMPLETE;
     }
-    const r = installHarnessHooks({ target, contractPath, excludeInGitInfo });
+    const r = installHarnessHooks({ target, cwd: workCwd, contractPath, excludeInGitInfo });
     if (jsonOut) process.stdout.write(JSON.stringify(r, null, 2) + '\n');
     else process.stdout.write(`${r.created ? 'Created' : 'Merged'} hooks in ${r.configPath}\n`);
     return EXIT_PASS;
@@ -1414,12 +1678,19 @@ export async function runCli(argv: string[]): Promise<number> {
   if (cmd === 'report') {
     let format: 'markdown' | 'json' | 'sarif' = jsonOut ? 'json' : 'markdown';
     for (let i = 0; i < subArgs.length; i++) {
-      if (subArgs[i] === '--format' && subArgs[i + 1]) {
+      const a = subArgs[i]!;
+      if (a === '--format') {
+        if (!subArgs[i + 1]) return failCliArg('report', 'Option "--format" requires a value', jsonOut);
         const f = subArgs[++i]!;
-        if (f === 'markdown' || f === 'json' || f === 'sarif') format = f;
+        if (f !== 'markdown' && f !== 'json' && f !== 'sarif') {
+          return failCliArg('report', `Invalid --format "${f}". Expected markdown|json|sarif.`, jsonOut);
+        }
+        format = f;
+      } else {
+        return failUnknownFlag('report', a, jsonOut);
       }
     }
-    const r = generateTaskReport({ contractPath, format });
+    const r = generateTaskReport({ contractPath, cwd: workCwd, format });
     if (r.error) {
       process.stderr.write(`diffpact report error: ${r.error}\n`);
       return r.exitCode;
