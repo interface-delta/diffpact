@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.4.4] — 2026-12-09
+
+### Added
+- **Quoted `{a,b}` Brace-Glob Support (`boundaries.ts`, `schema.ts`, `delegate.ts`):** `--allow`, `--read-only`, `--forbid`, and subcontract delegation now natively expand balanced `{a,b}` comma-alternation globs (capped at 64 variants per glob to prevent combinatorial blowup) while preserving literal non-comma braces such as `routes/{id}/page.ts`, rejecting `..` path traversal inside any expanded branch, and enforcing strict deny precedence.
+- **Writable Temp-Dir Resolution (`resolveWritableTmpDir`):** Added `resolveWritableTmpDir()` preferring `os.tmpdir()` (honoring `TMPDIR`/`TEMP`/`TMP`) with `W_OK | X_OK` checks before falling back to `/var/tmp` and `/tmp`, fixing `EROFS` failures in sandboxed/containerized environments where `/var/tmp` is mounted read-only (applied across `diffpact run --harness crush`, `examples/quickstart/run.mjs`, and the full test suite).
+
+### Improved
+- **Read-Only Codex Sandbox `TSX_DISABLE_CACHE=1` Support:** `runWrappedCodexReview()` now defaults `TSX_DISABLE_CACHE=1` (when unset) and strips `DIFFPACT_REVIEWER_SECRET` from child reviewer subprocesses, avoiding `/tmp` cache write failures when running `tsx`/`vitest` under `codex exec --sandbox read-only`. `diffpact doctor` now also surfaces the `TSX_DISABLE_CACHE=1` tip when `codex` is installed.
+- **Documentation & SARIF Version:** Refreshed `README.md` with updated production multi-agent validation stats and bumped SARIF 2.1.0 driver version to `0.4.4`.
+
+---
+
 ## [0.4.3] — 2026-11-30
 
 ### Security & Safety Fixes

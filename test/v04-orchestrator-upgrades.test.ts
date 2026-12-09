@@ -6,13 +6,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  buildHarnessCommand,
   checkStatus,
+  createDelegatedSubcontract,
   createManagedWorktree,
+  evaluatePathBoundary,
+  expandBraceGlob,
   inspectDirtyTreeDiagnostics,
   removeManagedWorktree,
+  resolveWritableTmpDir,
+  runDoctor,
   runMergeVerify,
   runReview,
-  runVerify
+  runVerify,
+  runWrappedCodexReview,
+  validateContract
 } from '../src/index.ts';
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -20,7 +28,7 @@ const PKG_ROOT = path.resolve(TEST_DIR, '..');
 const CLI_BIN = path.resolve(PKG_ROOT, 'bin/diffpact.mjs');
 
 function makeTempRepo(prefix: string): { dir: string; baseSha: string; cleanup: () => void } {
-  const baseTmp = fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir();
+  const baseTmp = resolveWritableTmpDir();
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(baseTmp, prefix)));
   execFileSync('git', ['init', '-b', 'main'], { cwd: dir, stdio: 'ignore' });
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: dir, stdio: 'ignore' });
@@ -44,7 +52,7 @@ function makeTempRepo(prefix: string): { dir: string; baseSha: string; cleanup: 
 test('v0.4.0 #1 & #2: worktree remove archives .diffpact/ evidence durably AND merge-verify gates joined branches', async () => {
   const repo = makeTempRepo('dp-v04-merge-');
   const wtParent = fs.realpathSync(
-    fs.mkdtempSync(path.join(fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir(), 'dp-v04-wt-'))
+    fs.mkdtempSync(path.join(resolveWritableTmpDir(), 'dp-v04-wt-'))
   );
   try {
     // Create two parallel worktrees with disjoint allowlists and mutual cross-forbids + shared db/** forbid
@@ -227,7 +235,7 @@ test('v0.4.0 #3, #4, #8: per-command --help / help <cmd>, README version sync, a
 test('v0.4.0 #5: --share-node-modules auto-discovers subdir apps (site/node_modules) and warns clearly when none exist', () => {
   const repo = makeTempRepo('dp-v04-subdir-nm-');
   const wtParent = fs.realpathSync(
-    fs.mkdtempSync(path.join(fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir(), 'dp-v04-subdir-wt-'))
+    fs.mkdtempSync(path.join(resolveWritableTmpDir(), 'dp-v04-subdir-wt-'))
   );
   try {
     // 1. Repo with NO node_modules anywhere -> warns clearly instead of failing silently
@@ -396,7 +404,7 @@ test('v0.4.0 #6 & #7: explicit status review visibility, diffpact diff + --diff-
 test('v0.4.1: merge-verify --allow-integration authorizes orchestrator glue files while blocking global forbidden_paths, and zsh identity hint fires on mangled specs', async () => {
   const repo = makeTempRepo('dp-v041-int-');
   const wtParent = fs.realpathSync(
-    fs.mkdtempSync(path.join(fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir(), 'dp-v041-wt-'))
+    fs.mkdtempSync(path.join(resolveWritableTmpDir(), 'dp-v041-wt-'))
   );
   try {
     // 1. Zsh modifier mangling hint (`"codex:s-$n:codex"` -> `"codex:s-1odex"` or invalid harness)
@@ -515,7 +523,7 @@ test('v0.4.1: merge-verify --allow-integration authorizes orchestrator glue file
 test('v0.4.2: merge-verify --allow-untracked (--committed-only) ignores pre-existing untracked notes while still blocking dirty tracked files', () => {
   const repo = makeTempRepo('dp-v042-untracked-');
   const wtParent = fs.realpathSync(
-    fs.mkdtempSync(path.join(fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir(), 'dp-v042-wt-'))
+    fs.mkdtempSync(path.join(resolveWritableTmpDir(), 'dp-v042-wt-'))
   );
   try {
     const wtA = createManagedWorktree({ cwd: repo.dir, dir: path.join(wtParent, 'wt-a'), branch: 'feat/slice-a' });
@@ -596,7 +604,7 @@ test('v0.4.2: merge-verify --allow-untracked (--committed-only) ignores pre-exis
 
 test('v0.4.3: fail-closed unknown flags, required --verdict on review, global --cwd, and short-SHA resolution', () => {
   const repo = makeTempRepo('dp-v043-safety-');
-  const outsideCwd = fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir();
+  const outsideCwd = resolveWritableTmpDir();
   try {
     const shortBase = repo.baseSha.slice(0, 7);
 
@@ -792,6 +800,176 @@ test('v0.4.3: fail-closed unknown flags, required --verdict on review, global --
     };
     assert.equal(updatedContract.starting_sha, headSha);
   } finally {
+    repo.cleanup();
+  }
+});
+
+test('v0.4.4: writable tmpdir resolution, Codex TSX_DISABLE_CACHE=1 & secret isolation, and safe brace globs', () => {
+  // 1. resolveWritableTmpDir skips unusable candidates and selects first writable directory
+  const scratchDir = fs.mkdtempSync(path.join(resolveWritableTmpDir(), 'dp-v044-tmp-'));
+  try {
+    const resolved = resolveWritableTmpDir(['/nonexistent-diffpact-tmp-dir', scratchDir]);
+    assert.equal(resolved, scratchDir);
+
+    // Crush dataDir uses a writable temp root
+    const builtCrush = buildHarnessCommand({
+      harness: 'crush',
+      repoRoot: scratchDir,
+      prompt: 'Check tmpdir',
+      doctorReport: {
+        ok: true,
+        nodeVersion: process.version,
+        gitAvailable: true,
+        insideGitRepo: false,
+        runningAsRoot: false,
+        harnesses: [],
+        warnings: []
+      }
+    });
+    assert.ok(builtCrush.dataDir);
+    assert.doesNotThrow(() => fs.accessSync(path.dirname(builtCrush.dataDir!), fs.constants.W_OK));
+  } finally {
+    fs.rmSync(scratchDir, { recursive: true, force: true });
+  }
+
+  // 2. doctor warns about TSX_DISABLE_CACHE=1 for read-only Codex reviewers
+  const fakeBinDir = fs.mkdtempSync(path.join(resolveWritableTmpDir(), 'dp-v044-bin-'));
+  try {
+    const codexBin = path.join(fakeBinDir, 'codex');
+    fs.writeFileSync(codexBin, '#!/bin/sh\necho "codex-cli 0.172.0"\n', { mode: 0o755 });
+    const doc = runDoctor({ env: { ...process.env, PATH: `${fakeBinDir}:${process.env.PATH ?? ''}` }, isRoot: false });
+    assert.ok(doc.warnings.some((w) => /TSX_DISABLE_CACHE=1/.test(w)));
+  } finally {
+    fs.rmSync(fakeBinDir, { recursive: true, force: true });
+  }
+
+  // 3. runWrappedCodexReview defaults TSX_DISABLE_CACHE=1 and strips DIFFPACT_REVIEWER_SECRET in child env
+  const repo = makeTempRepo('dp-v044-codex-');
+  const prevSecret = process.env.DIFFPACT_REVIEWER_SECRET;
+  const prevTsx = process.env.TSX_DISABLE_CACHE;
+  try {
+    const initProc = spawnSync(
+      process.execPath,
+      [
+        CLI_BIN,
+        'init',
+        '--task-id',
+        'v044-codex-env',
+        '--allow',
+        'src/{a,b}.mjs',
+        '--forbid',
+        'db/{schema,migrations}.sql',
+        '--check',
+        'ok=node -e "process.exit(0)"',
+        '--implementer',
+        'author:s1:claude-code'
+      ],
+      { cwd: repo.dir, encoding: 'utf8' }
+    );
+    assert.equal(initProc.status, 0, initProc.stderr);
+
+    fs.writeFileSync(path.join(repo.dir, 'src/a.mjs'), 'export const a = 42;\n');
+    execFileSync('git', ['add', 'src/a.mjs'], { cwd: repo.dir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'update a'], { cwd: repo.dir, stdio: 'ignore' });
+
+    const ver = runVerify({ contractPath: '.diffpact/contract.json', cwd: repo.dir, writeReceipt: true });
+    assert.equal(ver.exitCode, 0, JSON.stringify(ver.receipt?.violations));
+
+    const mockReviewerScript = path.join(resolveWritableTmpDir(), `dp-v044-mock-codex-${process.pid}.mjs`);
+    fs.writeFileSync(
+      mockReviewerScript,
+      [
+        'if (process.env.TSX_DISABLE_CACHE !== "1") {',
+        '  console.error("Expected TSX_DISABLE_CACHE=1");',
+        '  process.exit(9);',
+        '}',
+        'if (process.env.DIFFPACT_REVIEWER_SECRET) {',
+        '  console.error("DIFFPACT_REVIEWER_SECRET leaked into reviewer subprocess");',
+        '  process.exit(10);',
+        '}',
+        'console.log(JSON.stringify({ type: "thread.started", thread_id: "thr-v044-01" }));',
+        'console.log(JSON.stringify({ type: "item.completed", item: { text: JSON.stringify({ verdict: "approve", summary: "Clean env & diff", findings: [] }) } }));'
+      ].join('\n')
+    );
+
+    try {
+      delete process.env.TSX_DISABLE_CACHE;
+      process.env.DIFFPACT_REVIEWER_SECRET = 'top-secret-hmac-key';
+      const wrapped = runWrappedCodexReview({
+        contractPath: '.diffpact/contract.json',
+        cwd: repo.dir,
+        reviewerAgentId: 'codex-rev',
+        commandArgs: [process.execPath, mockReviewerScript]
+      });
+      assert.equal(wrapped.exitCode, 0, wrapped.error);
+      assert.ok(wrapped.reviewSha256);
+    } finally {
+      fs.rmSync(mockReviewerScript, { force: true });
+    }
+
+    // 4. Brace-glob expansion, literal {id} preservation, deny precedence, traversal/bomb rejection & delegation
+    assert.deepEqual(expandBraceGlob('packages/minds/src/{presence-engine,index}.ts'), [
+      'packages/minds/src/presence-engine.ts',
+      'packages/minds/src/index.ts'
+    ]);
+    assert.deepEqual(expandBraceGlob('routes/{id}/page.ts'), ['routes/{id}/page.ts']);
+
+    const braceContract = {
+      allowed_paths: ['src/{a,b}.mjs', 'routes/{id}/page.ts'],
+      read_only_paths: ['src/{ro1,ro2}.mjs'],
+      forbidden_paths: ['src/{b,secret}.mjs']
+    };
+    assert.equal(evaluatePathBoundary('src/a.mjs', repo.dir, braceContract), null);
+    assert.equal(evaluatePathBoundary('routes/{id}/page.ts', repo.dir, braceContract), null);
+    assert.equal(evaluatePathBoundary('routes/123/page.ts', repo.dir, braceContract)?.code, 'OUTSIDE_ALLOWED_PATHS');
+    assert.equal(evaluatePathBoundary('src/c.mjs', repo.dir, braceContract)?.code, 'OUTSIDE_ALLOWED_PATHS');
+    assert.equal(evaluatePathBoundary('src/b.mjs', repo.dir, braceContract)?.code, 'FORBIDDEN_PATH');
+    assert.equal(evaluatePathBoundary('src/ro1.mjs', repo.dir, braceContract)?.code, 'READ_ONLY_PATH');
+
+    // Schema rejects hidden traversal inside brace group & combinatorial brace bombs (>64)
+    const rawContract = JSON.parse(fs.readFileSync(path.join(repo.dir, '.diffpact/contract.json'), 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    assert.throws(
+      () => validateContract({ ...rawContract, allowed_paths: ['src/{../db/schema.sql,a.mjs}'] }),
+      /without "\.\." segments/
+    );
+    assert.throws(
+      () =>
+        validateContract({
+          ...rawContract,
+          allowed_paths: ['src/{a,b,c}{1,2,3}{x,y,z}{p,q,r}.ts']
+        }),
+      /maximum brace expansion limit/
+    );
+
+    // Delegation validates every expanded brace variant against parent boundaries
+    const goodSub = createDelegatedSubcontract({
+      parentContractPath: '.diffpact/contract.json',
+      cwd: repo.dir,
+      subtaskId: 'sub-brace-ok',
+      mission: 'Narrow brace slice',
+      allowedPaths: ['src/{a,b}.mjs'],
+      implementer: { agent_id: 'sub-worker', session_id: 's-sub', harness: 'codex' }
+    });
+    assert.equal(goodSub.exitCode, 0, goodSub.error);
+
+    const badSub = createDelegatedSubcontract({
+      parentContractPath: '.diffpact/contract.json',
+      cwd: repo.dir,
+      subtaskId: 'sub-brace-escape',
+      mission: 'Escape via second brace branch',
+      allowedPaths: ['src/{a,c}.mjs'],
+      implementer: { agent_id: 'sub-worker', session_id: 's-sub', harness: 'codex' }
+    });
+    assert.equal(badSub.exitCode, 1);
+    assert.match(badSub.error ?? '', /escapes parent boundary/);
+  } finally {
+    if (prevSecret === undefined) delete process.env.DIFFPACT_REVIEWER_SECRET;
+    else process.env.DIFFPACT_REVIEWER_SECRET = prevSecret;
+    if (prevTsx === undefined) delete process.env.TSX_DISABLE_CACHE;
+    else process.env.TSX_DISABLE_CACHE = prevTsx;
     repo.cleanup();
   }
 });

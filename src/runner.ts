@@ -19,6 +19,30 @@ function safeRealpath(p: string): string {
 }
 
 /**
+ * Resolves a writable temporary directory, preferring `os.tmpdir()` (which honors `TMPDIR`/`TEMP`/`TMP`)
+ * before checking `/var/tmp` and `/tmp`, so sandboxes/containers with a read-only `/var/tmp` do not fail with `EROFS`.
+ */
+export function resolveWritableTmpDir(candidates?: readonly string[]): string {
+  const ordered = candidates
+    ? [...candidates]
+    : Array.from(new Set([os.tmpdir(), '/var/tmp', '/tmp']));
+
+  for (const dir of ordered) {
+    if (!dir) continue;
+    try {
+      const st = fs.statSync(dir);
+      if (!st.isDirectory()) continue;
+      fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
+      return dir;
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  return os.tmpdir();
+}
+
+/**
  * Resolves external Git metadata directories (`--git-dir` and `--git-common-dir`) that live
  * outside `repoRoot` (e.g. linked Git worktrees) so sandboxed agents like Codex CLI can write
  * `index.lock`, objects, and branch refs cleanly during `git add && git commit`.
@@ -125,7 +149,7 @@ export function buildHarnessCommand(options: BuildHarnessCommandOptions): BuiltH
   if (options.harness === 'crush') {
     const probed = doctor.harnesses.find((h) => h.id === 'crush');
     const bin = probed?.resolvedPath ?? 'crush';
-    const baseTmp = fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir();
+    const baseTmp = resolveWritableTmpDir();
     const safeSlug = path.basename(options.repoRoot).replace(/[^a-zA-Z0-9._-]+/g, '_') || 'worktree';
     const dataDir = options.dataDir
       ? path.resolve(options.dataDir)

@@ -83,7 +83,7 @@ function readStdinUtf8(): string {
 }
 
 function printHelp(): void {
-  const text = `diffpact v0.4.3 — Stateless Git task contracts & cross-harness review gates
+  const text = `diffpact v0.4.4 — Stateless Git task contracts & cross-harness review gates
 
 Usage:
   diffpact [--cwd <dir>] [--contract <path>] [--json] <command> [options]
@@ -138,8 +138,8 @@ Options:
   --implementer <a:s:h>         Implementer identity "<agent_id>:<session_id>:<harness>"
                                 Harnesses: claude-code | codex | crush | gemini-cli | agy | vercel-board | manual | other
                                 (zsh tip: use "codex:s-\${n}:codex" or single quotes so "$n:c" is not parsed as a modifier)
-  --allow <glob>                Allowed repo-relative file glob (repeatable)
-  --read-only <glob>            Read-only file glob (repeatable)
+  --allow <glob>                Allowed repo-relative file glob (repeatable; supports quoted {a,b} braces)
+  --read-only <glob>            Read-only file glob (repeatable; supports quoted {a,b} braces)
   --forbid <glob>               Forbidden file glob (repeatable; overrides allow)
   --check <id>=<cmd>            Blocking verification command (repeatable; also accepts bare <cmd>)
   --advisory-check <id>=<cmd>   Non-blocking visibility check recorded in receipt/report (repeatable)
@@ -183,7 +183,7 @@ Options:
   --prompt-file <path>          Read task prompt from file
   --model <name>                Optional model identifier forwarded to the harness
   --reasoning-effort <level>    Optional reasoning effort (used by crush: low | medium | high)
-  --data-dir <dir>              Custom Crush state dir (default: isolated /var/tmp/diffpact-crush-*)
+  --data-dir <dir>              Custom Crush state dir (default: isolated <tmpdir>/diffpact-crush-*)
   --resume                      Resume interrupted session if dirty files are strictly inside allowed_paths
   --heartbeat-sec <n>           Stderr heartbeat interval in seconds (default: 30 non-TTY, 0 TTY)
   --dry-run                     Print resolved harness binary and flags without executing

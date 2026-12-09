@@ -263,8 +263,15 @@ export function runWrappedCodexReview(options: {
     return { exitCode: EXIT_INCOMPLETE, error: 'Missing codex reviewer command' };
   }
 
+  const childEnv: NodeJS.ProcessEnv = { ...process.env };
+  delete childEnv.DIFFPACT_REVIEWER_SECRET;
+  if (!childEnv.TSX_DISABLE_CACHE) {
+    childEnv.TSX_DISABLE_CACHE = '1';
+  }
+
   const proc = spawnSync(bin, args, {
     cwd: repoRoot,
+    env: childEnv,
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024
   });

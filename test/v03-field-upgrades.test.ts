@@ -13,6 +13,7 @@ import {
   inspectDirtyTreeDiagnostics,
   removeManagedWorktree,
   resolveExternalGitAddDirs,
+  resolveWritableTmpDir,
   runDoctor,
   runReview,
   runVerify,
@@ -23,7 +24,7 @@ const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const CLI_BIN = path.resolve(TEST_DIR, '../bin/diffpact.mjs');
 
 function makeTempRepo(prefix: string): { dir: string; baseSha: string; cleanup: () => void } {
-  const baseTmp = fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir();
+  const baseTmp = resolveWritableTmpDir();
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(baseTmp, prefix)));
   execFileSync('git', ['init', '-b', 'main'], { cwd: dir, stdio: 'ignore' });
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: dir, stdio: 'ignore' });
@@ -105,7 +106,7 @@ test('v0.3.0 #1: classifyCheckProcessOutcome distinguishes EPERM/ENOENT spawn er
 
 test('v0.3.0 #2 & #3: exec --resume, dirty-path diagnostics, symlink .gitignore hint, and worktree --share-node-modules', () => {
   const repo = makeTempRepo('dp-v03-resume-');
-  const wtParent = fs.realpathSync(fs.mkdtempSync(path.join(fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir(), 'dp-v03-wt-')));
+  const wtParent = fs.realpathSync(fs.mkdtempSync(path.join(resolveWritableTmpDir(), 'dp-v03-wt-')));
   try {
     // Create fake node_modules in main repo
     fs.mkdirSync(path.join(repo.dir, 'node_modules/pkg'), { recursive: true });
@@ -206,7 +207,7 @@ test('v0.3.0 #2 & #3: exec --resume, dirty-path diagnostics, symlink .gitignore 
 });
 
 test('v0.3.0 #4: harness-aware `diffpact run` command builder and `doctor` root/sandbox warnings', () => {
-  const baseTmp = fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir();
+  const baseTmp = resolveWritableTmpDir();
   const fakeBinDir = fs.mkdtempSync(path.join(baseTmp, 'dp-v03-bins-'));
   try {
     for (const name of ['claude', 'codex']) {
@@ -312,7 +313,7 @@ test('v0.3.0 #5 & #6: --check-timeout, async heartbeat verify, and non-blocking 
 test('v0.3.1: Codex linked-worktree --add-dir metadata resolution & `diffpact worktree remove` gate', () => {
   const repo = makeTempRepo('dp-v031-wt-');
   const wtParent = fs.realpathSync(
-    fs.mkdtempSync(path.join(fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir(), 'dp-v031-linked-'))
+    fs.mkdtempSync(path.join(resolveWritableTmpDir(), 'dp-v031-linked-'))
   );
   try {
     // 1. Primary repo root does NOT need extra --add-dir entries beyond repoRoot itself
@@ -421,7 +422,7 @@ test('v0.3.1: Codex linked-worktree --add-dir metadata resolution & `diffpact wo
 test('v0.3.2 #1: workspace-aware --share-node-modules isolates local npm/pnpm monorepo packages while sharing third-party deps', () => {
   const repo = makeTempRepo('dp-v032-mono-');
   const wtParent = fs.realpathSync(
-    fs.mkdtempSync(path.join(fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir(), 'dp-v032-mono-wt-'))
+    fs.mkdtempSync(path.join(resolveWritableTmpDir(), 'dp-v032-mono-wt-'))
   );
   try {
     // Configure an npm workspaces monorepo with two scoped packages under @wake/* plus an unscoped pkg
@@ -550,7 +551,7 @@ test('v0.3.2 #1: workspace-aware --share-node-modules isolates local npm/pnpm mo
 
 test('v0.3.2 #2: first-class crush harness support (init, doctor ASCII-art version parsing, and isolated --data-dir runner)', () => {
   const repo = makeTempRepo('dp-v032-crush-');
-  const baseTmp = fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir();
+  const baseTmp = resolveWritableTmpDir();
   const fakeBinDir = fs.mkdtempSync(path.join(baseTmp, 'dp-v032-crush-bin-'));
   try {
     // 1. Fake `crush` binary mimicking Crush v0.96.1 ASCII art banner before version line
@@ -651,7 +652,7 @@ test('v0.3.2 #2: first-class crush harness support (init, doctor ASCII-art versi
 test('v0.3.2 #3: squash-merge branch cleanup in `worktree remove` (--require-verified --delete-branch and --force-delete-branch)', () => {
   const repo = makeTempRepo('dp-v032-squash-');
   const wtParent = fs.realpathSync(
-    fs.mkdtempSync(path.join(fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir(), 'dp-v032-squash-wt-'))
+    fs.mkdtempSync(path.join(resolveWritableTmpDir(), 'dp-v032-squash-wt-'))
   );
   try {
     // 1. Create a monorepo-style shared-node_modules worktree, commit, verify, review, and SQUASH-MERGE into main

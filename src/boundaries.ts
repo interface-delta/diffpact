@@ -31,6 +31,82 @@ export function normalizeRepoRelativePath(
   return { ok: true, relPath: rel.split(path.sep).join('/').normalize('NFC') };
 }
 
+const MAX_BRACE_EXPANSIONS = 64;
+
+/**
+ * Expands balanced `{a,b}` brace-alternation globs (with at least one comma inside `{...}`)
+ * into concrete glob patterns, bounded to `maxExpansions` to prevent combinatorial explosion.
+ * Literal braces without commas (e.g. `routes/{id}/page.ts`) are preserved verbatim.
+ */
+export function expandBraceGlob(glob: string, maxExpansions = MAX_BRACE_EXPANSIONS): string[] {
+  const norm = glob.normalize('NFC').replace(/\\/g, '/');
+  if (!norm.includes('{')) return [norm];
+
+  let results: string[] = [norm];
+  let expandedAny = true;
+
+  while (expandedAny) {
+    expandedAny = false;
+    const next: string[] = [];
+
+    for (const current of results) {
+      let openIdx = -1;
+      let closeIdx = -1;
+      let depth = 0;
+      const parts: string[] = [];
+      let partStart = -1;
+
+      for (let i = 0; i < current.length; i++) {
+        const ch = current[i];
+        if (ch === '{') {
+          if (depth === 0) {
+            openIdx = i;
+            partStart = i + 1;
+            parts.length = 0;
+          }
+          depth++;
+        } else if (ch === ',' && depth === 1) {
+          parts.push(current.slice(partStart, i));
+          partStart = i + 1;
+        } else if (ch === '}' && depth > 0) {
+          depth--;
+          if (depth === 0) {
+            parts.push(current.slice(partStart, i));
+            if (parts.length >= 2) {
+              closeIdx = i;
+              break;
+            }
+            // No comma at depth 1 (e.g. `{id}`) — keep scanning for a later alternation group
+            openIdx = -1;
+            partStart = -1;
+            parts.length = 0;
+          }
+        }
+      }
+
+      if (openIdx !== -1 && closeIdx !== -1 && parts.length >= 2) {
+        expandedAny = true;
+        const prefix = current.slice(0, openIdx);
+        const suffix = current.slice(closeIdx + 1);
+        for (const p of parts) {
+          next.push(prefix + p + suffix);
+          if (next.length > maxExpansions) {
+            throw new Error(
+              `Glob "${glob}" exceeds maximum brace expansion limit (${maxExpansions})`
+            );
+          }
+        }
+      } else {
+        next.push(current);
+      }
+    }
+
+    results = next;
+  }
+
+  return results;
+}
+
 function globToRegExp(glob: string): RegExp {
   const norm = glob.normalize('NFC').replace(/\\/g, '/');
   let pattern = '';
@@ -61,7 +137,7 @@ function globToRegExp(glob: string): RegExp {
 
 export function matchesAnyGlob(relPosixPath: string, globs: readonly string[] = []): boolean {
   const target = relPosixPath.normalize('NFC');
-  return globs.some((g) => globToRegExp(g).test(target));
+  return globs.some((g) => expandBraceGlob(g).some((expanded) => globToRegExp(expanded).test(target)));
 }
 
 /**

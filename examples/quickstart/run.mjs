@@ -16,7 +16,21 @@ const pkgRoot = path.resolve(__dirname, '../..');
 const diffpactBin = path.join(pkgRoot, 'bin/diffpact.mjs');
 const emitJson = process.argv.includes('--json');
 
-const baseTmp = fs.existsSync('/var/tmp') ? '/var/tmp' : os.tmpdir();
+function resolveWritableTmpDir() {
+  for (const dir of new Set([os.tmpdir(), '/var/tmp', '/tmp'])) {
+    try {
+      if (fs.statSync(dir).isDirectory()) {
+        fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
+        return dir;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return os.tmpdir();
+}
+
+const baseTmp = resolveWritableTmpDir();
 const repoDir = fs.realpathSync(fs.mkdtempSync(path.join(baseTmp, 'diffpact-quickstart-')));
 
 const transcript = [];

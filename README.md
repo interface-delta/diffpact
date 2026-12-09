@@ -1,4 +1,4 @@
-# diffpact (`v0.4.3`)
+# diffpact (`v0.4.4`)
 
 **Local, stateless Git task contracts, deterministic diff boundaries, post-merge verification, and cross-harness review gates for multi-agent coding workflows.**
 
@@ -94,7 +94,7 @@ worktree create --share-node-modules  (7 local workspace packages linked, ~10s)
                   (archived contract, receipt, amendment chain, reviews & reports to .diffpact/archive/)
 ```
 
-**Measured overhead:** ~25 seconds for worktree setup, contract pinning, and archiving + ~90 seconds for independent raw-diff review — **6 subtle production bugs stopped before a single line touched `main`**, including a broken test that had exited `0`.
+**Measured overhead:** ~20–25 seconds for worktree setup, contract pinning, and archiving + ~90 seconds for independent raw-diff review. Across 30+ real multi-agent production sprints on multi-package TypeScript repos, this workflow has intercepted **85+ subtle pre-merge bugs** (privacy leaks, reflected DOM-XSS, silent test/filter swallowing, async races, and cross-substrate escaping bugs) on commits where `typecheck`, unit tests, and builds had all exited `0`.
 
 ---
 

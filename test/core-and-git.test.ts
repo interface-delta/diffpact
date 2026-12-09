@@ -15,6 +15,7 @@ import {
   runReview,
   checkStatus,
   createDelegatedSubcontract,
+  resolveWritableTmpDir,
   EXIT_PASS,
   EXIT_VIOLATION,
   EXIT_INCOMPLETE,
@@ -29,7 +30,7 @@ function createTempGitRepo(prefix = 'diffpact-core-'): {
   startingSha: string;
   cleanup: () => void;
 } {
-  const baseTmp = fs.existsSync('/var/tmp') ? '/var/tmp' : '/tmp';
+  const baseTmp = resolveWritableTmpDir();
   const dir = fs.mkdtempSync(path.join(baseTmp, prefix));
   execFileSync('git', ['init', '-b', 'feat/test-slice'], { cwd: dir });
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });

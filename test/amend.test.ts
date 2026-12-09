@@ -11,6 +11,7 @@ import {
 } from '../src/amend.ts';
 import { canonicalSha256 } from '../src/canonical-json.ts';
 import { validateContract } from '../src/schema.ts';
+import { resolveWritableTmpDir } from '../src/runner.ts';
 import { runVerify } from '../src/verify.ts';
 import {
   EXIT_INCOMPLETE,
@@ -24,7 +25,7 @@ function createTempGitRepo(prefix = 'diffpact-amend-'): {
   startingSha: string;
   cleanup: () => void;
 } {
-  const baseTmp = fs.existsSync('/var/tmp') ? '/var/tmp' : '/tmp';
+  const baseTmp = resolveWritableTmpDir();
   const dir = fs.mkdtempSync(path.join(baseTmp, prefix));
   execFileSync('git', ['init', '-b', 'main'], { cwd: dir });
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });

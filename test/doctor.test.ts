@@ -4,9 +4,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { installHarnessHooks, runDoctor } from '../src/doctor.ts';
+import { resolveWritableTmpDir } from '../src/runner.ts';
 
 test('doctor probes synthetic harness binaries and installHarnessHooks merges idempotently without erasing user settings', () => {
-  const baseTmp = fs.existsSync('/var/tmp') ? '/var/tmp' : '/tmp';
+  const baseTmp = resolveWritableTmpDir();
   const dir = fs.mkdtempSync(path.join(baseTmp, 'diffpact-doctor-'));
   const binDir = path.join(dir, 'mock-bin');
   const repoDir = path.join(dir, 'repo');

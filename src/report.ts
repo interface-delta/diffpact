@@ -149,7 +149,7 @@ export function generateTaskReport(options: ReportOptions): { exitCode: ExitCode
           $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
           version: '2.1.0',
           runs: [{
-            tool: { driver: { name: 'diffpact', version: '0.4.3', rules: ruleIds.map((id) => ({ id })) } },
+            tool: { driver: { name: 'diffpact', version: '0.4.4', rules: ruleIds.map((id) => ({ id })) } },
             results: violations.map((v) => ({
               ruleId: v.code,
               level: exitCode === 1 ? 'error' : 'warning',

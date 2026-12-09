@@ -15,7 +15,8 @@ import {
   boardCompleteGate,
   runVerify,
   runReview,
-  validateContract
+  validateContract,
+  resolveWritableTmpDir
 } from '../src/index.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -23,7 +24,7 @@ const PKG_ROOT = path.resolve(__dirname, '..');
 const CLI_BIN = path.resolve(PKG_ROOT, 'bin/diffpact.mjs');
 
 function setupAdapterRepo(): { dir: string; contractPath: string; cleanup: () => void } {
-  const baseTmp = fs.existsSync('/var/tmp') ? '/var/tmp' : '/tmp';
+  const baseTmp = resolveWritableTmpDir();
   const dir = fs.mkdtempSync(path.join(baseTmp, 'diffpact-adapters-'));
   execFileSync('git', ['init', '-b', 'feat/adapters'], { cwd: dir });
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });

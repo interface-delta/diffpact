@@ -1,6 +1,6 @@
 {
   "name": "diffpact",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "Local, stateless Git task contracts, deterministic diff boundaries, and cross-harness review gates for multi-agent coding workflows.",
   "license": "MIT",
   "author": "InterfaceDelta, Inc. (https://interfacedelta.com)",

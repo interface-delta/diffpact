@@ -1,3 +1,4 @@
+import { expandBraceGlob } from './boundaries.ts';
 import type {
   BudgetPolicy,
   HarnessKind,
@@ -66,8 +67,11 @@ function assertSafeGlobList(v: unknown, field: string): string[] {
   return v.map((item, idx) => {
     const s = assertNonEmptyString(item, `${field}[${idx}]`).normalize('NFC');
     const norm = s.replace(/\\/g, '/');
-    if (norm.startsWith('/') || norm.split('/').includes('..')) {
-      throw new Error(`${field}[${idx}] must be a repo-relative path glob without ".." segments: "${s}"`);
+    const expanded = expandBraceGlob(norm);
+    for (const variant of expanded) {
+      if (!variant.trim() || variant.startsWith('/') || variant.split('/').includes('..')) {
+        throw new Error(`${field}[${idx}] must be a repo-relative path glob without ".." segments: "${s}"`);
+      }
     }
     return norm;
   });

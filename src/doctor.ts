@@ -179,7 +179,7 @@ export function runDoctor(options?: {
   const codexInstalled = harnesses.some((h) => h.id === 'codex' && h.installed);
   if (codexInstalled) {
     warnings.push(
-      'Codex CLI detected: nested `diffpact verify` subprocesses inside Codex `workspace-write` sandboxes may hit spawn restrictions (EPERM/EACCES). Run `diffpact verify` from the host orchestrator or `diffpact exec` / `diffpact run` wrapper.'
+      'Codex CLI detected: nested `diffpact verify` subprocesses inside Codex `workspace-write` sandboxes may hit spawn restrictions (EPERM/EACCES). Run `diffpact verify` from the host orchestrator or `diffpact exec` / `diffpact run` wrapper. For read-only Codex reviewers running `tsx`/`vitest`, set `TSX_DISABLE_CACHE=1` to avoid `/tmp` cache write failures.'
     );
   }
 

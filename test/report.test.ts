@@ -7,10 +7,11 @@ import { appendLedgerEvent, generateTaskReport, readLedgerEvents } from '../src/
 import type { LedgerEventKind } from '../src/report.ts';
 import { canonicalSha256 } from '../src/canonical-json.ts';
 import { validateContract } from '../src/schema.ts';
+import { resolveWritableTmpDir } from '../src/runner.ts';
 import type { ReviewAttestationV01, VerificationReceiptV01 } from '../src/types.ts';
 
 function fixture(t: TestContext) {
-  const cwd = fs.mkdtempSync('/var/tmp/diffpact-report-');
+  const cwd = fs.mkdtempSync(path.join(resolveWritableTmpDir(), 'diffpact-report-'));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const contractPath = '.diffpact/contract.json';
   const pactDir = path.join(cwd, '.diffpact');
@@ -145,7 +146,7 @@ for (const [status, exitCode] of [['violation', 1], ['incomplete', 2], ['stale',
     assert.equal(sarif.version, '2.1.0');
     assert.equal(sarif.runs.length, 1);
     const run = sarif.runs[0];
-    assert.deepEqual(run.tool.driver, { name: 'diffpact', version: '0.4.3', rules: [{ id: 'BOUNDARY' }, { id: 'CHECK' }] });
+    assert.deepEqual(run.tool.driver, { name: 'diffpact', version: '0.4.4', rules: [{ id: 'BOUNDARY' }, { id: 'CHECK' }] });
     assert.equal(run.results.length, 3);
     assert.equal(run.results[0].ruleId, 'BOUNDARY');
     assert.equal(run.results[0].level, exitCode === 1 ? 'error' : 'warning');

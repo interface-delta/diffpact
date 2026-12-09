@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { canonicalSha256 } from './canonical-json.ts';
-import { evaluatePathBoundary } from './boundaries.ts';
+import { evaluatePathBoundary, expandBraceGlob } from './boundaries.ts';
 import { resolveRepoRoot } from './git.ts';
 import { validateContract } from './schema.ts';
 import {
@@ -68,15 +68,26 @@ export function createDelegatedSubcontract(options: DelegateOptions): {
     };
   }
 
-  // Verify every child allowed_path fits strictly within parent boundaries
+  // Verify every child allowed_path (including brace-expanded variants) fits strictly within parent boundaries
   for (const glob of options.allowedPaths) {
-    const sample = glob.replace(/\*\*/g, 'sample_dir').replace(/\*/g, 'sample_item').replace(/\?/g, 'x');
-    const v = evaluatePathBoundary(sample, repoRoot, parent);
-    if (v) {
+    let variants: string[];
+    try {
+      variants = expandBraceGlob(glob);
+    } catch (err) {
       return {
         exitCode: EXIT_VIOLATION,
-        error: `Child allowed_path "${glob}" escapes parent boundary (${v.code}: ${v.message})`
+        error: `Invalid child allowed_path "${glob}": ${(err as Error).message}`
       };
+    }
+    for (const variant of variants) {
+      const sample = variant.replace(/\*\*/g, 'sample_dir').replace(/\*/g, 'sample_item').replace(/\?/g, 'x');
+      const v = evaluatePathBoundary(sample, repoRoot, parent);
+      if (v) {
+        return {
+          exitCode: EXIT_VIOLATION,
+          error: `Child allowed_path "${glob}" escapes parent boundary (${v.code}: ${v.message})`
+        };
+      }
     }
   }
 
